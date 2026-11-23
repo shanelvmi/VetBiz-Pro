@@ -1879,6 +1879,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get clients_searchHint => 'Search by name, phone, address...';
 
   @override
+  String get clients_searchByNameHint => 'Search by name';
+
+  @override
   String get clients_deleteTitle => 'Delete Client';
 
   @override

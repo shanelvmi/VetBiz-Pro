@@ -562,6 +562,7 @@ clients_mostActiveType,Most Active Type,Aina Inayoongoza,Clients metric card: th
 clients_percentOfClients,{percent}% of clients,{percent}% ya wateja,"Beside the Most Active Type metric; percent is a whole number.",draft
 clients_lastAdded,Last Added,Aliyeongezwa Mwisho,Clients metric card: the newest client.,draft
 clients_searchHint,"Search by name, phone, address...","Tafuta kwa jina, simu, anwani...",Clients search box hint.,draft
+clients_searchByNameHint,Search by name,Tafuta kwa jina,Phone Clients search box hint: the phone search matches the start of the name only.,draft
 clients_deleteTitle,Delete Client,Futa Mteja,Delete confirmation title.,draft
 clients_deleteFailed,Couldn't delete the client,Imeshindwa kufuta mteja,Message when deleting failed.,draft
 clients_deleteToTrashBody,"""{name}"" moves to Trash. You can undo this now or restore it from Trash for 30 days.","""{name}"" anahamishiwa Tupio. Unaweza kutendua sasa au kumrejesha kutoka Tupio ndani ya siku 30.",Delete client dialog text.,draft

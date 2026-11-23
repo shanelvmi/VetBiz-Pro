@@ -1118,6 +1118,8 @@
   "@clients_lastAdded": {"description":"Clients metric card: the newest client."},
   "clients_searchHint": "Search by name, phone, address...",
   "@clients_searchHint": {"description":"Clients search box hint."},
+  "clients_searchByNameHint": "Search by name",
+  "@clients_searchByNameHint": {"description":"Phone Clients search box hint: the phone search matches the start of the name only."},
   "clients_deleteTitle": "Delete Client",
   "@clients_deleteTitle": {"description":"Delete confirmation title."},
   "clients_deleteFailed": "Couldn't delete the client",

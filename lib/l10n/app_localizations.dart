@@ -3452,6 +3452,12 @@ abstract class AppLocalizations {
   /// **'Search by name, phone, address...'**
   String get clients_searchHint;
 
+  /// Phone Clients search box hint: the phone search matches the start of the name only.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by name'**
+  String get clients_searchByNameHint;
+
   /// Delete confirmation title.
   ///
   /// In en, this message translates to:

@@ -558,6 +558,7 @@
   "clients_percentOfClients": ["{percent}% ya wateja","Beside the Most Active Type metric; percent is a whole number.","draft"],
   "clients_lastAdded": ["Aliyeongezwa Mwisho","Clients metric card: the newest client.","draft"],
   "clients_searchHint": ["Tafuta kwa jina, simu, anwani...","Clients search box hint.","draft"],
+  "clients_searchByNameHint": ["Tafuta kwa jina","Phone Clients search box hint: the phone search matches the start of the name only.","draft"],
   "clients_deleteTitle": ["Futa Mteja","Delete confirmation title.","draft"],
   "clients_deleteFailed": ["Imeshindwa kufuta mteja","Message when deleting failed.","draft"],
   "clients_deleteToTrashBody": ["\"{name}\" anahamishiwa Tupio. Unaweza kutendua sasa au kumrejesha kutoka Tupio ndani ya siku 30.","Delete client dialog text.","draft"],

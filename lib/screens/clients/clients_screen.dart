@@ -1024,7 +1024,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
         // Nothing secondary on this screen: no overflow menu.
         menu: const [],
         searchController: _searchController,
-        searchHint: l10n.clients_searchHint,
+        searchHint: l10n.clients_searchByNameHint,
         onSearchChanged: _onSearchChanged,
         onSearchClosed: () {
           _searchController.clear();

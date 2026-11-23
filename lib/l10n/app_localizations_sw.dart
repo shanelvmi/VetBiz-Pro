@@ -1891,6 +1891,9 @@ class AppLocalizationsSw extends AppLocalizations {
   String get clients_searchHint => 'Tafuta kwa jina, simu, anwani...';
 
   @override
+  String get clients_searchByNameHint => 'Tafuta kwa jina';
+
+  @override
   String get clients_deleteTitle => 'Futa Mteja';
 
   @override
