@@ -90,7 +90,9 @@ void main() {
     }
     expect(hits, {'client_provider.dart', 'facility_screen.dart'});
     final provider = File('lib/providers/client_provider.dart').readAsStringSync();
-    expect(RegExp(r'''['"]nameLower['"]\s*:''').hasMatch(provider), isFalse,
+    // A map entry: the key starts its line (a ternary `? 'nameLower' : ...`
+    // is not a write).
+    expect(RegExp(r'''^\s*['"]nameLower['"]\s*:''', multiLine: true).hasMatch(provider), isFalse,
         reason: 'ClientProvider writes nameLower only through Client.searchIndexFields');
     for (final screen in ['lib/screens/sales/add_sale_screen.dart', 'lib/screens/services/add_edit_service_screen.dart']) {
       expect(File(screen).readAsStringSync(), contains('showAddClientScreen(context'), reason: '$screen quick add');
