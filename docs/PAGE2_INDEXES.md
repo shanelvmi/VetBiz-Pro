@@ -36,6 +36,12 @@ Already in the file before PAGE2 and reused: `types` CONTAINS + `nameLower`,
 `status` + `nameLower` (name search with a filter). No filter at all needs no
 composite index (`name`, `nameLower` or `phoneKey` alone).
 
+**PAGE2b:** the A to Z browse with a filter now orders by `nameLower` (when
+every client has it), so it uses those same two `nameLower` indexes; the
+`status` + `name` and `types` + `name` ones serve the fallback order by
+`name`. Its two counts (whole collection, and `nameLower >= ''`) need no
+composite index. No index added or changed.
+
 **Type and status together** use no index of their own: Firestore merges the
 `types` + field and `status` + field indexes for equality filters (the same
 the phone's newest-first list has relied on). If Firestore ever answers that

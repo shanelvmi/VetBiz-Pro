@@ -12,7 +12,7 @@ rows the app keeps.
 |---|---|---|---|
 | Sales | cursor get, 25/page, newest 25 live (`CursorPaginatedListController`) | ListPageBar | ok |
 | Services | cursor get, 25/page, newest 25 live | ListPageBar | ok |
-| Clients | **PAGE2:** cursor pages A to Z by name, pageSize + 1 (`byName`); type and status in the query; server search: name prefix (`nameLower`), phone prefix (`phoneKey`); the screen reuses the whole-clients listener instead of restarting it | ListPageBar | **fixed (PAGE2)** for the list; the whole `clients` stream started by `facility_activation` stays (Dashboard counts, Sales/Services lookups, the Clients cards): **BE1**. Search misses clients older than `nameLower` until the backfill runs (docs/PAGE2_SEARCH_PROPOSAL.md) |
+| Clients | **PAGE2:** cursor pages A to Z, pageSize + 1 (`byName`); type and status in the query; server search: name prefix (`nameLower`), phone prefix (`phoneKey`); the screen reuses the whole-clients listener instead of restarting it. **PAGE2b:** A to Z by `nameLower` (case-insensitive) when every client of the facility has it, else by `name` (no client lost); + 2 count reads on the first page, once a session when complete; every client write path writes both fields | ListPageBar | **fixed (PAGE2, PAGE2b)** for the list; the whole `clients` stream started by `facility_activation` stays (Dashboard counts, Sales/Services lookups, the Clients cards): **BE1**. Clients stored before `nameLower` (none in real use: the app is not live, owner decision: no backfill) are missed by search and switch the list to the `name` order |
 | Debtors | cursor get, 25/page (`debtorsListController`); rides the same whole-clients stream for lookups | ListPageBar | ok (risk shared with Clients) |
 | Payments | **PAGE1:** cursor pages over payments + other income merged (`ledgerPager`, at most 2 x (pageSize + 1) a page); range Total and period cards by `sum`/`count` aggregates | ListPageBar | **fixed (PAGE1)**; name search still spans every date (as before) |
 | Transactions | **PAGE1:** cursor pages, pageSize + 1 (`transactionsListController`); type and date range in the query; search = description prefix, every date; the live 25 is the phone's only | ListPageBar | **fixed (PAGE1)** |
@@ -167,3 +167,22 @@ warning once a session; that is the trigger for server-side product search.
 
 **Facilities** card figures stay **BE1** (unchanged). The whole-clients stream
 behind the Dashboard and the Clients cards stays **BE1**.
+
+## PAGE2b (2026-11-23): Clients A to Z, case-insensitive
+
+The PC/tablet browse (no search) orders by `nameLower`, so "alice" sorts with
+the A names. Firestore leaves a document out of a query ordered by a field it
+lacks, so before the first page `ClientProvider._allHaveNameLower` counts the
+facility's clients twice (all, and `nameLower >= ''`; single-field indexes).
+Equal: order by `nameLower`, and the facility is not checked again that
+session. Different, or a count fails: order by `name`, as in PAGE2. Next and
+Previous keep the first page's order. Filters use the existing `types` /
+`status` + `nameLower` indexes; no new index.
+
+| Reads (`test/page2_clients_test.dart`) | PAGE2 | PAGE2b |
+|---|---|---|
+| Open, first page | pageSize + 1 | pageSize + 1 + 2 counts (the counts once a session when complete) |
+| Next | pageSize + 1 | pageSize + 1 |
+| Previous | 0 | 0 |
+
+The phone's newest-first list and its cost are unchanged.

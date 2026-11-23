@@ -19,7 +19,8 @@ debounced (300 ms) and stale-safe.
 
 1. **Clients saved before `nameLower` / `phoneKey` existed**, until the
    backfill runs once per facility (`ClientProvider.rebuildSearchIndex`).
-   They still show in the A to Z list (it is ordered by `name`, which every
+   They still show in the A to Z list (PAGE2b: while any client lacks
+   `nameLower` the list orders by `name`, which every
    client has). **Found in PAGE2:** the backfill has a dialog
    (`showRebuildSearchIndexDialog`, `lib/screens/settings/rebuild_search_index_dialog.dart`)
    but no screen opens it, so it cannot be run from the app today. Putting it
