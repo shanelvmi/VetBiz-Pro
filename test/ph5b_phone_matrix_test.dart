@@ -114,8 +114,10 @@ void main() {
         // pageSize + 1) instead of the live window the phone keeps, so the
         // two no longer match: the phone's own cost is pinned as it was, and
         // the computer reads no more than the phone, plus Payments' two
-        // range-total aggregates (one per source).
-        const page1Phone = {'Transactions': ((2, 1, 4), 0), 'Payments': ((2, 10, 14), 2)};
+        // range-total aggregates (one per source). PAGE2b: Clients on a computer adds two
+        // counts on its first page (does every client have nameLower, for A to Z).
+        // The computer side is checked fully in page2_clients_test.
+        const page1Phone = {'Transactions': ((2, 1, 4), 0), 'Payments': ((2, 10, 14), 2), 'Clients': ((2, 1, 5), 2)};
         final pinned = page1Phone[e.key];
         if (pinned != null) {
           final (phone, extra) = pinned;

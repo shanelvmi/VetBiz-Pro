@@ -335,11 +335,15 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
   // name instead, A to Z, a cursor of (name, document id) and pages of
   // pageSize + 1 (CursorPage.fromDocs). An edited name can move a client
   // between pages while someone browses; accepted for a list people scan
-  // alphabetically. `name` is on every client, so nobody drops out of the
-  // list (nameLower is missing on clients older than it until the Settings
-  // backfill runs). The order is Firestore's, so case-sensitive: a name typed
-  // in lower case sorts after the capitalised ones. The phone keeps the
-  // newest-first list above, unchanged.
+  // alphabetically. The phone keeps the newest-first list above, unchanged.
+  //
+  // PAGE2b: A to Z orders by nameLower, so "alice" sorts with the A names
+  // (by `name`, Firestore's order is case-sensitive: lower case after Z).
+  // A query ordered by a field leaves out documents without it, and clients
+  // saved before nameLower existed lack it (no backfill: owner decision). So
+  // nobody is silently lost, the first page checks the facility once
+  // (_allHaveNameLower) and, if any client lacks nameLower, keeps ordering by
+  // `name` as before.
 
   /// searchTerm reuses the exact same nameLower prefix-match
   /// searchClientsByName already used - see SaleProvider's identical
@@ -446,7 +450,8 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
           .where('nameLower', isLessThan: '$searchTerm\uf8ff')
           .orderBy('nameLower');
     } else {
-      query = query.orderBy('name');
+      if (startAfterDocument == null) _byNameOrder = await _allHaveNameLower() ? 'nameLower' : 'name';
+      query = query.orderBy(_byNameOrder);
     }
     // No explicit orderBy(documentId): Firestore already breaks ties by
     // __name__ ascending (the indexes end with it) and startAfterDocument
@@ -455,6 +460,39 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
     if (startAfterDocument != null) query = query.startAfterDocument(startAfterDocument);
     final snapshot = await query.limit(pageSize + 1).get();
     return CursorPage.fromDocs(snapshot.docs, pageSize, (d) => Client.fromMap(d.id, d.data()));
+  }
+
+  /// The field the A to Z browse pages order by; set on its first page, so
+  /// Next and Previous keep the cursor's own order.
+  String _byNameOrder = 'name';
+
+  /// Facilities whose every client had nameLower when checked. Once true it
+  /// stays true for the session: every client write in the app adds it
+  /// (Client.searchIndexFields, page2b_client_write_paths_test).
+  final Set<String> _nameLowerComplete = {};
+
+  /// PAGE2b: whether ordering by nameLower would keep every client of the
+  /// facility: two counts of the whole collection (single-field indexes, a
+  /// read each, at most once a session when true). A missing field fails
+  /// `>= ''`, as it is left out of `orderBy`. Any error: false (order by
+  /// `name`, which loses no one).
+  Future<bool> _allHaveNameLower() async {
+    final facilityId = _clientsListFacilityId;
+    if (facilityId == null) return false;
+    if (_nameLowerComplete.contains(facilityId)) return true;
+    try {
+      final clients = _firestore.collection(Collections.facilities).doc(facilityId).collection(Collections.clients);
+      final counts = await Future.wait([
+        clients.count().get(),
+        clients.where('nameLower', isGreaterThanOrEqualTo: '').count().get(),
+      ]);
+      final complete = counts[0].count == counts[1].count;
+      if (complete) _nameLowerComplete.add(facilityId);
+      return complete;
+    } catch (e) {
+      debugPrint('A to Z: nameLower check failed, ordering by name: $e');
+      return false;
+    }
   }
 
   Future<int> _countNewClients({required DateTime after}) async {

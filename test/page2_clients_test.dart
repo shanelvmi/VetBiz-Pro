@@ -216,7 +216,9 @@ void main() {
     print('PAGE2 Clients open (listeners, gets, reads): (${db.listeners}, ${db.gets}, ${db.reads})');
     // In the app facility activation already started the whole-clients
     // listener (its 120 here); the screen reuses it (next test).
-    expect(db.reads - many, lessThanOrEqualTo(_page + 2), reason: 'one page + the app\'s setup');
+    // PAGE2b: + 2, the two counts that check every client has nameLower (A
+    // to Z; once a session per facility when they all do).
+    expect(db.reads - many, lessThanOrEqualTo(_page + 2 + 2), reason: 'one page + the app\'s setup + the A to Z check');
     db.resetCounts();
     await page1Next(tester);
     expect(db.reads, lessThanOrEqualTo(_page));
