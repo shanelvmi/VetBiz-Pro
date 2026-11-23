@@ -111,17 +111,25 @@ class Client {
     );
   }
 
+  /// The two fields search and the A to Z list read, derived from the name
+  /// and phone. The ONE place they are worked out (PAGE2b): toMap, addClient
+  /// and a restore from Trash all use it, so every client written through
+  /// the app can be found and sorted (page2b_client_write_paths_test).
+  static Map<String, dynamic> searchIndexFields(String name, String phone) => {
+        // Stored purely so Firestore can do a case-insensitive prefix
+        // search server-side - queries can't call toLowerCase() on the
+        // fly, so this needs to physically exist as its own field.
+        'nameLower': name.toLowerCase(),
+        // The phone in one comparable form (0712 345 678 and +255712345678 give
+        // the same value) - what the duplicate check and phone search query on.
+        'phoneKey': ClientDuplicateMatcher.phoneKey(phone),
+      };
+
   Map<String, dynamic> toMap() {
     return {
       'name': name,
-      // Stored purely so Firestore can do a case-insensitive prefix
-      // search server-side - queries can't call toLowerCase() on the
-      // fly, so this needs to physically exist as its own field.
-      'nameLower': name.toLowerCase(),
       'phone': phone,
-      // The phone in one comparable form (0712 345 678 and +255712345678 give
-      // the same value) - what the duplicate check queries on.
-      'phoneKey': ClientDuplicateMatcher.phoneKey(phone),
+      ...searchIndexFields(name, phone),
       'address': address,
       'balance': balance,
       'oldestUnpaidDebtDate':

@@ -747,9 +747,8 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
 
     final docRef = await clientsCollection.add({
       'name': name,
-      'nameLower': name.toLowerCase(),
       'phone': phone,
-      'phoneKey': ClientDuplicateMatcher.phoneKey(phone),
+      ...Client.searchIndexFields(name, phone),
       'address': address,
       'balance': 0.0,
       'types': types,
@@ -890,7 +889,13 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
         return null;
       }
 
-      transaction.set(clientRef, Map.of(data)..remove('deletedAt')..remove('deletedBy'));
+      final restored = Map.of(data)..remove('deletedAt')..remove('deletedBy');
+      // PAGE2b: a client trashed before nameLower and phoneKey existed comes
+      // back with them (worked out from its own name and phone, which stay
+      // as stored), so a restored client is never missing from search or A to Z.
+      final name = data['name'];
+      if (name is String) restored.addAll(Client.searchIndexFields(name, (data['phone'] as String?) ?? ''));
+      transaction.set(clientRef, restored);
       transaction.delete(trashRef);
       final deletedAt = data['deletedAt'];
       ActivityLogger.logActivityIn(
