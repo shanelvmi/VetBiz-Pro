@@ -2110,16 +2110,19 @@ class _AddSaleScreenState extends State<AddSaleScreen> {
       top: localTop + fieldSize.height + 4,
       left: localLeft,
       width: fieldSize.width,
+      // The fill and border are the Material's own (PAGE2b): a coloured
+      // box between it and the ListTiles hid their hover and splash and
+      // tripped ListTile's debug assertion.
       child: Material(
         elevation: AppElevation.e6,
-        borderRadius: BorderRadius.circular(AppRadius.r8),
-        child: Container(
+        color: context.colors.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.r8),
+          side: BorderSide(color: context.colors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 260),
-          decoration: BoxDecoration(
-            border: Border.all(color: context.colors.border),
-            borderRadius: BorderRadius.circular(AppRadius.r8),
-            color: context.colors.background,
-          ),
           child: _isSearchingClients && _clientSearchResults.isEmpty
               ? const Padding(
                   padding: EdgeInsets.symmetric(vertical: AppSpacing.s16),
@@ -2188,16 +2191,19 @@ class _AddSaleScreenState extends State<AddSaleScreen> {
       top: localTop + fieldSize.height + 4,
       left: localLeft,
       width: fieldSize.width,
+      // The fill and border are the Material's own (PAGE2b): a coloured
+      // box between it and the ListTiles hid their hover and splash and
+      // tripped ListTile's debug assertion.
       child: Material(
         elevation: AppElevation.e6,
-        borderRadius: BorderRadius.circular(AppRadius.r8),
-        child: Container(
+        color: context.colors.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.r8),
+          side: BorderSide(color: context.colors.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 260),
-          decoration: BoxDecoration(
-            border: Border.all(color: context.colors.border),
-            borderRadius: BorderRadius.circular(AppRadius.r8),
-            color: context.colors.background,
-          ),
           child: ListView(
             shrinkWrap: true,
             padding: EdgeInsets.zero,
