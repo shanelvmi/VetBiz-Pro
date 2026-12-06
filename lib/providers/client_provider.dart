@@ -16,25 +16,7 @@ import '../data/collections.dart';
 import '../data/fields.dart';
 import '../config/app_limits.dart';
 import '../config/app_ranges.dart';
-import '../config/app_defaults.dart';
 import '../utils/app_clock.dart';
-
-/// PAGE2: the phoneKey prefix a Clients search means, or null when the text
-/// is not a phone number (it then searches names). Digits only after
-/// removing spaces, + and -; the leading 00, 255 or 0 goes, as phoneKey
-/// drops them (0712 finds 712345678). Null when nothing is left to match.
-String? clientPhoneSearchPrefix(String text) {
-  final t = text.trim();
-  if (t.isEmpty || !RegExp(r'^[0-9+\-\s]+$').hasMatch(t)) return null;
-  var digits = t.replaceAll(RegExp(r'\D'), '');
-  if (digits.startsWith('00')) digits = digits.substring(2);
-  if (digits.startsWith(AppDefaults.countryCallingCode)) {
-    digits = digits.substring(AppDefaults.countryCallingCode.length);
-  } else if (digits.startsWith('0')) {
-    digits = digits.substring(1);
-  }
-  return digits.isEmpty ? null : digits;
-}
 
 /// An existing client that looks like the one being saved - see
 /// [ClientProvider.findSimilarClient].
@@ -400,7 +382,17 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
 
     if (q.byName) return _fetchClientsByName(query, q.searchTerm, pageSize, startAfterDocument);
 
-    if (hasSearch) {
+    // PAGE2c: the phone searches a phone number too, the same way as
+    // PC/tablet (ClientDuplicateMatcher.phoneSearchPrefix): one query either
+    // way. Indexes: types / status + phoneKey + __name__ (docs/PAGE2_INDEXES.md).
+    final phonePrefix = hasSearch ? ClientDuplicateMatcher.phoneSearchPrefix(q.searchTerm) : null;
+    if (phonePrefix != null) {
+      query = query
+          .where('phoneKey', isGreaterThanOrEqualTo: phonePrefix)
+          .where('phoneKey', isLessThan: '$phonePrefix\uf8ff')
+          .orderBy('phoneKey')
+          .orderBy(FieldPath.documentId);
+    } else if (hasSearch) {
       query = query
           .where('nameLower', isGreaterThanOrEqualTo: q.searchTerm)
           .where('nameLower', isLessThan: '${q.searchTerm}\uf8ff')
@@ -425,10 +417,11 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
     );
   }
 
-  /// PAGE2: the PC/tablet page. A search that looks like a phone number (only
-  /// digits, spaces, + and -) is a prefix of phoneKey; anything else a prefix
-  /// of nameLower (case-insensitive). Both fields are written on every save;
-  /// a client older than them is found only after the backfill
+  /// PAGE2: the PC/tablet page. A search that looks like a phone number
+  /// (ClientDuplicateMatcher.phoneSearchPrefix, PAGE2c) is a prefix of
+  /// phoneKey; anything else a prefix of nameLower (case-insensitive). Both
+  /// fields are written on every save; a client older than them is found
+  /// only after the backfill
   /// (rebuildSearchIndex; no screen opens its dialog yet, see
   /// docs/PAGE2_SEARCH_PROPOSAL.md). Indexes: docs/PAGE2_INDEXES.md.
   Future<CursorPage<Client>> _fetchClientsByName(
@@ -438,7 +431,7 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
     DocumentSnapshot<Map<String, dynamic>>? startAfterDocument,
   ) async {
     var query = filtered;
-    final phonePrefix = clientPhoneSearchPrefix(searchTerm);
+    final phonePrefix = ClientDuplicateMatcher.phoneSearchPrefix(searchTerm);
     if (phonePrefix != null) {
       query = query
           .where('phoneKey', isGreaterThanOrEqualTo: phonePrefix)

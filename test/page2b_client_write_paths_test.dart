@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/models/client.dart';
 import 'package:vetbiz_pro/providers/client_provider.dart';
+import 'package:vetbiz_pro/utils/client_duplicate_matcher.dart';
 
 import 'helpers/fake_firestore.dart';
 
@@ -31,7 +32,7 @@ void main() {
     for (final phone in ['0712 345 678', '+255712345678', '00255712345678', '255712345678']) {
       final key = Client.searchIndexFields('X', phone)['phoneKey'] as String;
       expect(key, '712345678', reason: phone);
-      expect(key.startsWith(clientPhoneSearchPrefix(phone)!), isTrue, reason: 'search for $phone finds it');
+      expect(key.startsWith(ClientDuplicateMatcher.phoneSearchPrefix(phone)!), isTrue, reason: 'search for $phone finds it');
     }
     expect(Client.searchIndexFields('aLiCe Mushi', '')['nameLower'], 'alice mushi');
   });

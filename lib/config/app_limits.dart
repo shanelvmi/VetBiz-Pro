@@ -110,6 +110,10 @@ class AppLimits {
   static const int typeDetailMin = 2;
   static const int typeDetailMax = 40;
 
+  /// PAGE2c: the fewest digits a Clients search treats as a phone number;
+  /// fewer search names ("07" would match nearly every number).
+  static const int phoneSearchMinDigits = 3;
+
   // Announcements v2 (AN1, docs/design/announcements_v2.md). The Platform
   // Admin form checks these; the login page (AN2) reads the poster ratio.
 

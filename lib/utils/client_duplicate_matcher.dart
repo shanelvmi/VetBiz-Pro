@@ -1,4 +1,5 @@
 import '../config/app_defaults.dart';
+import '../config/app_limits.dart';
 
 /// Decides whether a new (or edited) client looks like one that already
 /// exists - used to stop the same person being added twice.
@@ -99,6 +100,36 @@ class ClientDuplicateMatcher {
     if (digits.length == 12 && digits.startsWith(AppDefaults.countryCallingCode)) return digits.substring(AppDefaults.countryCallingCode.length);
     if (digits.length == 10 && digits.startsWith('0')) return digits.substring(1);
     return digits;
+  }
+
+  /// PAGE2c: the phoneKey prefix a Clients search box means, or null when
+  /// the text is not a phone number (the search is then by name). The one
+  /// normaliser for typed search text: the PC/tablet list and the phone list
+  /// both call it (ClientProvider).
+  ///
+  /// A phone number is digits, spaces, dashes, parentheses and +, with at
+  /// least 3 digits; any letter makes it a name search. Then the leading 00,
+  /// 255, or 0 goes, as [phoneKey] drops them from a full number, so the
+  /// start of any common way of typing a full number is a prefix of its
+  /// stored key: "0712", "712", "255712", "+255 712", "(0712) 345" all find
+  /// phoneKey 712345678. Unlike [phoneKey] this never checks the length: the
+  /// text is only the start of a number. Null when nothing is left ("255").
+  ///
+  /// A number saved incomplete (fewer than 10 digits with its 0, such as
+  /// "0712 345") keeps its 0 in phoneKey, so it is found by "712..." only
+  /// from the next digit on: see docs/design-open-questions.md (PAGE2c).
+  static String? phoneSearchPrefix(String text) {
+    final t = text.trim();
+    if (t.isEmpty || !RegExp(r'^[0-9+\-\s()]+$').hasMatch(t)) return null;
+    var digits = t.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < AppLimits.phoneSearchMinDigits) return null;
+    if (digits.startsWith('00')) digits = digits.substring(2);
+    if (digits.startsWith(AppDefaults.countryCallingCode)) {
+      digits = digits.substring(AppDefaults.countryCallingCode.length);
+    } else if (digits.startsWith('0')) {
+      digits = digits.substring(1);
+    }
+    return digits.isEmpty ? null : digits;
   }
 
   /// The ways a Tanzanian number is commonly typed, for finding clients

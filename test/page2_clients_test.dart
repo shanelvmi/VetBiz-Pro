@@ -240,14 +240,14 @@ void main() {
   });
 
   test('the phone-search prefix: the common ways a number is typed', () {
-    expect(clientPhoneSearchPrefix('0712 345'), '712345');
-    expect(clientPhoneSearchPrefix('+255 712'), '712');
-    expect(clientPhoneSearchPrefix('00255712'), '712');
-    expect(clientPhoneSearchPrefix('712-34'), '71234');
-    expect(clientPhoneSearchPrefix('+254 712'), '254712', reason: 'another country keeps its code, as phoneKey does');
-    expect(clientPhoneSearchPrefix('Amina'), isNull);
-    expect(clientPhoneSearchPrefix('0'), isNull);
-    expect(clientPhoneSearchPrefix(''), isNull);
+    expect(ClientDuplicateMatcher.phoneSearchPrefix('0712 345'), '712345');
+    expect(ClientDuplicateMatcher.phoneSearchPrefix('+255 712'), '712');
+    expect(ClientDuplicateMatcher.phoneSearchPrefix('00255712'), '712');
+    expect(ClientDuplicateMatcher.phoneSearchPrefix('712-34'), '71234');
+    expect(ClientDuplicateMatcher.phoneSearchPrefix('+254 712'), '254712', reason: 'another country keeps its code, as phoneKey does');
+    expect(ClientDuplicateMatcher.phoneSearchPrefix('Amina'), isNull);
+    expect(ClientDuplicateMatcher.phoneSearchPrefix('0'), isNull);
+    expect(ClientDuplicateMatcher.phoneSearchPrefix(''), isNull);
   });
 
   for (final size in page1Widths) {
