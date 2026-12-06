@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 
 import '../models/sale.dart';
 import '../models/service.dart';
+import '../models/transaction.dart';
 import '../config/money.dart';
 import '../config/app_rules.dart';
 import '../config/payment_methods.dart';
@@ -136,10 +137,11 @@ class ReceiptPdfService {
     return doc.save();
   }
 
-  /// The A4 sale receipt for a facility as FacilityProvider.selectedFacility
+  /// The sale receipt for a facility as FacilityProvider.selectedFacility
   /// holds it: the one place a preview turns the facility into the receipt's
-  /// header (FN1 tests).
-  static Future<Uint8List> saleBytesFor(Sale sale, Map<String, dynamic>? facility) {
+  /// header (FN1 tests). A4 by default; [roll] gives the 80 mm roll (UX1c).
+  static Future<Uint8List> saleBytesFor(Sale sale, Map<String, dynamic>? facility, {bool roll = false}) {
+    if (roll) return _saleRollDocument(sale, _FacilityHeader.of(facility)).save();
     return buildSaleBytes(
       sale,
       facilityName: FacilityDisplay.name(facility?['name'], fallback: 'Facility'),
@@ -152,7 +154,8 @@ class ReceiptPdfService {
   }
 
   /// Same as saleBytesFor, for a Service receipt.
-  static Future<Uint8List> serviceBytesFor(Service service, Map<String, dynamic>? facility) {
+  static Future<Uint8List> serviceBytesFor(Service service, Map<String, dynamic>? facility, {bool roll = false}) {
+    if (roll) return _serviceRollDocument(service, _FacilityHeader.of(facility)).save();
     return buildServiceBytes(
       service,
       facilityName: FacilityDisplay.name(facility?['name'], fallback: 'Facility'),
@@ -164,13 +167,29 @@ class ReceiptPdfService {
     );
   }
 
+  /// UX1c: a transaction (expense or other income) on the 80 mm roll, with
+  /// the content of the Bluetooth transaction receipt
+  /// (ReceiptPrinterService.printTransactionReceipt), line for line. There is
+  /// no A4 transaction receipt.
+  static Future<Uint8List> transactionRollBytes(TransactionModel transaction) =>
+      _transactionRollDocument(transaction).save();
+
   /// The number a receipt is known by: its receipt number, or the start of
   /// its id for a record saved before numbering. Shown as Receipt # and used
   /// to name the print job.
   static String receiptRef(int? receiptNumber, String id) =>
       receiptNumber?.toString() ?? id.substring(0, id.length < AppRules.fallbackReceiptIdLength ? id.length : AppRules.fallbackReceiptIdLength);
 
-  // ---------- What a receipt says (shared by every receipt layout) ----------
+  /// A transaction's reference (EXP-000012, OI-000003), as the Bluetooth
+  /// receipt prints it; null before numbering.
+  static String? transactionRef(TransactionModel transaction) {
+    final prefix = _isExpense(transaction) ? 'EXP' : 'OI';
+    return transaction.receiptNumber != null ? '$prefix-${transaction.receiptNumber.toString().padLeft(6, '0')}' : null;
+  }
+
+  static bool _isExpense(TransactionModel transaction) => transaction.type.toLowerCase() == 'expense';
+
+  // ---------- What a receipt says (shared by A4 and the 80 mm roll) ----------
 
   static List<(String, String)> _saleDetails(Sale sale) => [
         ('Receipt #', receiptRef(sale.receiptNumber, sale.id)),
@@ -316,6 +335,152 @@ class ReceiptPdfService {
 
     return doc;
   }
+
+  // ---------- The 80 mm roll (UX1c) ----------
+  //
+  // The A4 receipt's fields and wording in one column, for a thermal receipt
+  // printer chosen in the system print dialog (web and desktop; Android and
+  // iOS print Thermal over Bluetooth). PdfPageFormat.roll80 has no height:
+  // one page as long as the receipt, as a roll is cut. No fills (a thermal
+  // head prints them as grey dots): rules and bold carry the structure.
+
+  static pw.Document _rollDocument(List<pw.Widget> children) {
+    final doc = pw.Document();
+    doc.addPage(pw.Page(
+      pageFormat: PdfPageFormat.roll80,
+      build: (context) => pw.Column(
+        mainAxisSize: pw.MainAxisSize.min,
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    ));
+    return doc;
+  }
+
+  static pw.Document _saleRollDocument(Sale sale, _FacilityHeader facility) => _rollDocument([
+        ..._rollFacilityHeader('Sale Receipt', facility),
+        _rollRule(),
+        for (final (label, value) in _saleDetails(sale)) _rollKv(label, value),
+        _rollRule(),
+        ..._rollItems(_saleRows(sale)),
+        _rollRule(),
+        ..._rollTotals(_saleTotals(sale)),
+        _rollRule(),
+        _thankYouBlock(),
+      ]);
+
+  static pw.Document _serviceRollDocument(Service service, _FacilityHeader facility) => _rollDocument([
+        ..._rollFacilityHeader('Service Receipt', facility),
+        _rollRule(),
+        for (final (label, value) in _serviceDetails(service)) _rollKv(label, value),
+        _rollRule(),
+        ..._rollItems(_serviceRows(service)),
+        _rollRule(),
+        ..._rollTotals(_serviceTotals(service)),
+        _rollRule(),
+        _thankYouBlock(),
+      ]);
+
+  static pw.Document _transactionRollDocument(TransactionModel transaction) {
+    final reference = transactionRef(transaction);
+    final bold = pw.TextStyle(fontSize: AppFontSize.f10, fontWeight: pw.FontWeight.bold);
+    const plain = pw.TextStyle(fontSize: AppFontSize.f10);
+    return _rollDocument([
+      pw.Text(AppInfo.name,
+          textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: AppFontSize.f14, fontWeight: pw.FontWeight.bold, color: _deepGreen)),
+      pw.Text('Transaction Receipt', textAlign: pw.TextAlign.center, style: plain),
+      _rollRule(),
+      if (reference != null) pw.Text('Ref: $reference', style: bold),
+      pw.Text(transaction.description.isEmpty ? transaction.type : transaction.description, style: bold),
+      if (transaction.category.isNotEmpty) pw.Text('Category: ${transaction.category}', style: plain),
+      pw.Text('Date: ${transaction.date.toLocal().toString().split('.').first}', style: plain),
+      pw.Text('Recorded by: ${transaction.recordedBy}', style: plain),
+      if (transaction.paymentMethod != null) pw.Text('Payment Method: ${PaymentMethod.shownKey(transaction.paymentMethod!)}', style: plain),
+      _rollRule(),
+      _rollRow(_isExpense(transaction) ? 'Expense' : 'Other Income', Money.format(transaction.amount), bold: true),
+      _rollRule(),
+      pw.Text('Thank you for your business!', textAlign: pw.TextAlign.center, style: plain),
+    ]);
+  }
+
+  static List<pw.Widget> _rollFacilityHeader(String kind, _FacilityHeader f) => [
+        pw.Center(
+          child: pw.RichText(
+            text: pw.TextSpan(
+              children: [
+                pw.TextSpan(text: 'VetBiz ', style: pw.TextStyle(fontSize: AppFontSize.f12, fontWeight: pw.FontWeight.bold, color: _deepGreen)),
+                pw.TextSpan(text: 'Pro', style: pw.TextStyle(fontSize: AppFontSize.f12, fontWeight: pw.FontWeight.bold, color: _amber)),
+              ],
+            ),
+          ),
+        ),
+        pw.Text(kind, textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: AppFontSize.f9, color: _grey)),
+        pw.SizedBox(height: AppSpacing.s6),
+        pw.Text(f.name,
+            textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: AppFontSize.f14, fontWeight: pw.FontWeight.bold, color: _deepGreen)),
+        if (f.tagline != null && f.tagline!.isNotEmpty)
+          pw.Text(f.tagline!, textAlign: pw.TextAlign.center, style: pw.TextStyle(fontSize: AppFontSize.f9, color: _grey)),
+        for (final line in f.contactLines)
+          pw.Text(line, textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: AppFontSize.f9, color: PdfColors.grey700)),
+      ];
+
+  static pw.Widget _rollRule() => pw.Divider(height: AppSpacing.s12, thickness: 0.75, color: PdfColors.grey500);
+
+  static pw.Widget _rollRow(String left, String right, {bool bold = false, PdfColor? color, double fontSize = AppFontSize.f10}) {
+    final style = pw.TextStyle(fontSize: fontSize, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal, color: color);
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: AppSpacing.s2),
+      child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(left, style: style),
+          pw.SizedBox(width: AppSpacing.s8),
+          pw.Expanded(child: pw.Text(right, textAlign: pw.TextAlign.right, style: style)),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _rollKv(String label, String value) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: AppSpacing.s2),
+      child: pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(label, style: pw.TextStyle(fontSize: AppFontSize.f9, color: _grey)),
+          pw.SizedBox(width: AppSpacing.s8),
+          pw.Expanded(
+            child: pw.Text(value, textAlign: pw.TextAlign.right, style: pw.TextStyle(fontSize: AppFontSize.f9, fontWeight: pw.FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // The A4 table's four columns, stacked: the name (and a sale item's
+  // category) on its own line, then "Qty x Unit Price" and the Amount.
+  static List<pw.Widget> _rollItems(List<List<String>> rows) => [
+        _rollRow('Item / Service', 'Amount', bold: true, fontSize: AppFontSize.f9),
+        pw.Text('Qty x Unit Price', style: pw.TextStyle(fontSize: AppFontSize.f9, color: _grey)),
+        for (final row in rows) ...[
+          pw.SizedBox(height: AppSpacing.s4),
+          pw.Text(row[0], style: const pw.TextStyle(fontSize: AppFontSize.f10)),
+          _rollRow('${row[1]} x ${row[2]}', row[3]),
+        ],
+      ];
+
+  static List<pw.Widget> _rollTotals(_Totals t) => [
+        if (t.discount > 0) ...[
+          _rollRow('Subtotal', Money.format(t.subtotal)),
+          _rollRow('Discount', Money.format(-t.discount)),
+        ],
+        _rollRow('TOTAL', Money.format(t.total), bold: true, fontSize: AppFontSize.f11),
+        _rollRow('Paid', Money.format(t.paid)),
+        if (t.balance > 0) _rollRow('Balance', Money.format(t.balance), bold: true, color: _red),
+        pw.SizedBox(height: AppSpacing.s4),
+        pw.Text(t.statusText,
+            textAlign: pw.TextAlign.right, style: pw.TextStyle(fontSize: AppFontSize.f10, fontWeight: pw.FontWeight.bold, color: t.statusColor)),
+      ];
 
   // ---------- Shared building blocks ----------
 
@@ -499,7 +664,31 @@ class ReceiptPdfService {
   }
 }
 
-/// A receipt's totals and its payment status.
+/// The facility lines at the top of a roll receipt, as FacilityProvider
+/// holds them (the same fields as the A4 header).
+class _FacilityHeader {
+  final String name;
+  final String? tagline;
+  final List<String> contactLines;
+
+  const _FacilityHeader(this.name, this.tagline, this.contactLines);
+
+  factory _FacilityHeader.of(Map<String, dynamic>? facility) {
+    String? field(String key) {
+      final v = facility?[key];
+      return v is String && v.isNotEmpty ? v : null;
+    }
+
+    final phone = field('phone'), email = field('email'), address = field('address'), tin = field('tin');
+    return _FacilityHeader(
+      FacilityDisplay.name(facility?['name'], fallback: 'Facility'),
+      field('tagline'),
+      [if (phone != null) phone, if (email != null) email, if (address != null) address, if (tin != null) 'TIN: $tin'],
+    );
+  }
+}
+
+/// A receipt's totals and its payment status, the same on A4 and the roll.
 class _Totals {
   final double subtotal;
   final double discount;
