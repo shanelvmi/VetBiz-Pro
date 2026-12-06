@@ -3,7 +3,6 @@
 // the daily transaction summaries the Cloud Functions would write).
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:vetbiz_pro/data/collections.dart';
-import 'package:vetbiz_pro/utils/client_duplicate_matcher.dart';
 
 import 'fake_firestore.dart';
 import 'phone_list_harness.dart';
@@ -66,8 +65,6 @@ Future<void> ph5SeedClients(FirebaseFirestore fs, List<Ph5Client> clients) async
       'name': c.name,
       'nameLower': c.name.toLowerCase(),
       'phone': c.phone,
-      // PAGE2c: every save writes phoneKey (Client.searchIndexFields).
-      'phoneKey': ClientDuplicateMatcher.phoneKey(c.phone),
       'address': 'Arusha',
       'types': c.types,
       'status': c.status,

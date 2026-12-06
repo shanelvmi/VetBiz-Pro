@@ -4,8 +4,11 @@
 // no longer "Search by name" (clients_searchByNameHint, retired).
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/screens/clients/clients_screen.dart';
+import 'package:vetbiz_pro/utils/client_duplicate_matcher.dart';
 
+import 'helpers/fake_firestore.dart';
 import 'helpers/ph5b_seed.dart';
 import 'helpers/phone_list_harness.dart';
 import 'helpers/screen_size_matrix.dart';
@@ -17,10 +20,17 @@ Future<void> _open(WidgetTester tester, {MatrixLook look = MatrixLook.light, dou
       pushed: true,
       look: look,
       textScale: textScale,
-      seed: (fs) => ph5SeedClients(fs, [
-            Ph5Client('c1', 'Asha Juma', testNow, phone: '0712 345 678'),
-            Ph5Client('c2', 'Baraka Mushi', testNow, phone: '0754 111 222'),
-          ]));
+      seed: (fs) async {
+        await ph5SeedClients(fs, [
+          Ph5Client('c1', 'Asha Juma', testNow, phone: '0712 345 678'),
+          Ph5Client('c2', 'Baraka Mushi', testNow, phone: '0754 111 222'),
+        ]);
+        // Every save writes phoneKey (Client.searchIndexFields); the shared
+        // PH5 seed leaves it out (the PH6 saved-forms fixtures hold its rows).
+        for (final (id, phone) in const [('c1', '0712 345 678'), ('c2', '0754 111 222')]) {
+          await facilityCollection(fs, Collections.clients).doc(id).update({'phoneKey': ClientDuplicateMatcher.phoneKey(phone)});
+        }
+      });
   // The phone opens its search from the app bar.
   await tester.tap(find.byTooltip(look == MatrixLook.kiswahili ? 'Tafuta' : 'Search'));
   await ph5Settle(tester);
