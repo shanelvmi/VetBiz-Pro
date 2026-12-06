@@ -3384,6 +3384,10 @@ class AppLocalizationsSw extends AppLocalizations {
   String get receipt_pdfFailed => 'Imeshindikana kutengeneza PDF';
 
   @override
+  String get receipt_printDialogHint =>
+      'Dirisha la kuchapisha halikufunguka. Tumia Shiriki / Hifadhi badala yake.';
+
+  @override
   String get receipt_previewTitle => 'Hakiki ya Risiti';
 
   @override

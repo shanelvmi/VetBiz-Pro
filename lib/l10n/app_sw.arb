@@ -1944,6 +1944,8 @@
   "@receipt_shareFailed": {"x-review":"draft"},
   "receipt_pdfFailed": "Imeshindikana kutengeneza PDF",
   "@receipt_pdfFailed": {"x-review":"draft"},
+  "receipt_printDialogHint": "Dirisha la kuchapisha halikufunguka. Tumia Shiriki / Hifadhi badala yake.",
+  "@receipt_printDialogHint": {"x-review":"draft"},
   "receipt_previewTitle": "Hakiki ya Risiti",
   "@receipt_previewTitle": {"x-review":"draft"},
   "receipt_formatThermal": "Risiti (Thermal)",

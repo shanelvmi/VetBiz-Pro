@@ -3366,6 +3366,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get receipt_pdfFailed => 'Couldn\'t generate the PDF';
 
   @override
+  String get receipt_printDialogHint =>
+      'The print window did not open. Use Share / Save instead.';
+
+  @override
   String get receipt_previewTitle => 'Receipt Preview';
 
   @override

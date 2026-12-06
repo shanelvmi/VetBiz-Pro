@@ -975,6 +975,7 @@ services_updateVisit,Update Visit,Sasisha Ziara,Visit form save button when edit
 services_noClientFound,No client found,Hakuna mteja aliyepatikana,"Visit form client search, no results.",draft
 receipt_shareFailed,Couldn't share the receipt,Imeshindikana kushiriki risiti,Error message on the receipt preview.,draft
 receipt_pdfFailed,Couldn't generate the PDF,Imeshindikana kutengeneza PDF,Error message on the receipt preview.,draft
+receipt_printDialogHint,The print window did not open. Use Share / Save instead.,Dirisha la kuchapisha halikufunguka. Tumia Shiriki / Hifadhi badala yake.,Detail under Couldn't print the receipt when the system print dialog cannot open (web and desktop).,draft
 receipt_previewTitle,Receipt Preview,Hakiki ya Risiti,Receipt preview screen title.,draft
 receipt_formatThermal,Receipt (Thermal),Risiti (Thermal),Receipt format choice: thermal printer.,draft
 receipt_formatA4,A4 Format,Muundo wa A4,Receipt format choice: A4 page.,draft

@@ -5930,6 +5930,12 @@ abstract class AppLocalizations {
   /// **'Couldn\'t generate the PDF'**
   String get receipt_pdfFailed;
 
+  /// Detail under Couldn't print the receipt when the system print dialog cannot open (web and desktop).
+  ///
+  /// In en, this message translates to:
+  /// **'The print window did not open. Use Share / Save instead.'**
+  String get receipt_printDialogHint;
+
   /// Receipt preview screen title.
   ///
   /// In en, this message translates to:

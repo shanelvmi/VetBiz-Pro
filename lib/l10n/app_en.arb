@@ -1944,6 +1944,8 @@
   "@receipt_shareFailed": {"description":"Error message on the receipt preview."},
   "receipt_pdfFailed": "Couldn't generate the PDF",
   "@receipt_pdfFailed": {"description":"Error message on the receipt preview."},
+  "receipt_printDialogHint": "The print window did not open. Use Share / Save instead.",
+  "@receipt_printDialogHint": {"description":"Detail under Couldn't print the receipt when the system print dialog cannot open (web and desktop)."},
   "receipt_previewTitle": "Receipt Preview",
   "@receipt_previewTitle": {"description":"Receipt preview screen title."},
   "receipt_formatThermal": "Receipt (Thermal)",
