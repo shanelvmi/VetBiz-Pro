@@ -48,4 +48,8 @@ class ReceiptTexts {
 
   // The text passed to the share sheet with the receipt image.
   static const String shareText = 'Receipt';
+
+  // UX1c: the name of the print job in the system print dialog
+  // ("Receipt 1042"; desktop print queues show it, Save as PDF suggests it).
+  static String printJobName(String receiptRef) => 'Receipt $receiptRef';
 }

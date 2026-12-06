@@ -15,6 +15,8 @@ import '../../widgets/shell/page_header.dart';
 import '../../services/receipt_pdf_service.dart';
 import '../settings/printer_settings_screen.dart';
 import '../../utils/web_download.dart';
+import '../../utils/receipt_printing.dart';
+import '../../data/receipt_format.dart';
 // The receipt's brand green and amber are fixed colours, not the theme's:
 // the preview matches the printed receipt (PdfPalette.brand, .amber).
 import '../../theme/app_palette.dart';
@@ -55,11 +57,17 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
 
   bool _isSharing = false;
   bool _isPrinting = false;
-  String _selectedFormat = 'thermal';
+  String _selectedFormat = ReceiptFormat.defaultFormat.key;
+  // UX1c: the format this device chose last is read after the first frame;
+  // a choice made before it arrives wins.
+  bool _formatChosen = false;
 
   @override
   void initState() {
     super.initState();
+    ReceiptPrinting.loadFormat().then((format) {
+      if (mounted && !_formatChosen && format.key != _selectedFormat) setState(() => _selectedFormat = format.key);
+    });
     // Pre-cache the logo (if any) as soon as this screen opens, so it's
     // guaranteed to already be loaded into Flutter's image cache by the
     // time the user taps Share - capturing the receipt while a
@@ -130,11 +138,31 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
     }
   }
 
+  // UX1c: every platform prints through ReceiptPrinting: Thermal on Android
+  // and iOS goes to the Bluetooth printer (_printBluetooth, unchanged); A4,
+  // and Thermal on the web and desktop, open the system print dialog with
+  // the receipt PDF (A4 or the 80 mm roll). Nothing is awaited before it:
+  // the web opens the dialog only close to the tap.
   Future<void> _print() async {
-    if (_selectedFormat == 'a4') {
-      await _shareOrPrintA4Pdf();
-      return;
+    final sale = widget.sale;
+    final facility = Provider.of<FacilityProvider>(context, listen: false).selectedFacility;
+    final format = ReceiptFormat.fromKey(_selectedFormat);
+    final usesDialog = !ReceiptPrinting.usesBluetooth(format);
+    if (usesDialog) setState(() => _isPrinting = true);
+    try {
+      await ReceiptPrinting.printReceipt(
+        format: format,
+        documentName: ReceiptTexts.printJobName(ReceiptPdfService.receiptRef(sale.receiptNumber, sale.id)),
+        buildPdf: () => ReceiptPdfService.saleBytesFor(sale, facility, roll: format == ReceiptFormat.thermal),
+        bluetooth: _printBluetooth,
+        failedHint: L10n.current.receipt_printDialogHint,
+      );
+    } finally {
+      if (usesDialog && mounted) setState(() => _isPrinting = false);
     }
+  }
+
+  Future<void> _printBluetooth() async {
     setState(() => _isPrinting = true);
     final printerService = ReceiptPrinterService();
 
@@ -180,10 +208,10 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
   }
 
   // Generates the A4 PDF and opens the OS's native print/share preview -
-  // used by both _shareOrSave and _print, since Printing.layoutPdf's own
-  // preview already offers both actions, unlike the thermal path where
-  // print and share are genuinely different mechanisms (Bluetooth vs a
-  // captured image).
+  // used by _shareOrSave, since Printing.layoutPdf's own preview already
+  // offers both actions, unlike the thermal path where print and share are
+  // genuinely different mechanisms (Bluetooth vs a captured image). Print
+  // goes through ReceiptPrinting since UX1c.
   Future<void> _shareOrPrintA4Pdf() async {
     setState(() {
       _isSharing = true;
@@ -394,7 +422,13 @@ class _ReceiptPreviewScreenState extends State<ReceiptPreviewScreen> {
       return Padding(
         padding: const EdgeInsets.only(bottom: AppSpacing.s16),
         child: InkWell(
-          onTap: () => setState(() => _selectedFormat = formatKey),
+          onTap: () {
+            setState(() {
+              _selectedFormat = formatKey;
+              _formatChosen = true;
+            });
+            ReceiptPrinting.saveFormat(ReceiptFormat.fromKey(formatKey));
+          },
           borderRadius: BorderRadius.circular(AppRadius.r8),
           child: Column(
             children: [

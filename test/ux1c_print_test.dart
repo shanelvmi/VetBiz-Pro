@@ -12,15 +12,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/pdf.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vetbiz_pro/config/money.dart';
 import 'package:vetbiz_pro/data/receipt_format.dart';
 import 'package:vetbiz_pro/l10n/app_localizations.dart';
+import 'package:vetbiz_pro/screens/sales/receipt_preview_screen.dart';
+import 'package:vetbiz_pro/screens/services/service_receipt_preview_screen.dart';
 import 'package:vetbiz_pro/ui/feedback/app_feedback.dart';
 import 'package:vetbiz_pro/utils/printer_support.dart';
 import 'package:vetbiz_pro/utils/receipt_printing.dart';
 
+import 'helpers/pdf_text.dart';
+import 'helpers/phone_list_harness.dart';
 import 'helpers/print_fakes.dart';
+import 'helpers/screen_size_matrix.dart';
+import 'pol4_fingerprints_test.dart' show pol4Sale, pol4Service;
 
 final _en = lookupAppLocalizations(const Locale('en'));
+final _sw = lookupAppLocalizations(const Locale('sw'));
 
 void main() {
   final dialog = usePrintFakes();
@@ -102,5 +110,104 @@ void main() {
       SharedPreferences.setMockInitialValues({'receipt_format': 'letter'});
       expect(await ReceiptPrinting.loadFormat(), ReceiptFormat.thermal);
     });
+  });
+
+  group('every Print button', () {
+    String printLabel(Size size, MatrixLook look) {
+      final l10n = look == MatrixLook.kiswahili ? _sw : _en;
+      return size.width >= 900 ? l10n.common_printReceipt : l10n.common_print;
+    }
+
+    final previews = <String, (Widget Function(dynamic fs), String, String)>{
+      'sale receipt': ((_) => ReceiptPreviewScreen(sale: pol4Sale), '2', Money.format(pol4Sale.totalAmount)),
+      'service receipt': ((_) => ServiceReceiptPreviewScreen(service: pol4Service), '3', Money.format(pol4Service.totalAmount)),
+    };
+
+    for (final MapEntry(key: name, value: (build, number, total)) in previews.entries) {
+      for (final size in printSizes) {
+        for (final (look, scale) in printLooks) {
+          final where = '$name ${size.width.toInt()} ${look.name} x$scale';
+          ph5TestWidgets('$where: web/desktop Thermal Print opens the dialog on the 80 mm roll', (tester) async {
+            PrinterSupport.debugOverride = false;
+            await pumpPh5(tester, build, size: size, look: look, textScale: scale, pushed: true);
+            expect(find.text(printLabel(size, look)), findsOneWidget, reason: 'the Print button label');
+            await tapPrint(tester, printButtonIcon().first);
+            await tester.pump();
+            expect(dialog().calls, hasLength(1));
+            expect(dialog().calls.single.format, PdfPageFormat.roll80);
+            expect(dialog().calls.single.name, 'Receipt $number');
+            expect(find.text(_en.common_noPrinterTitle), findsNothing, reason: 'never Bluetooth');
+            expectReceiptPdf(await pdfBytesOf(tester, dialog().calls.single), words: ['Receipt #', number, total], roll: true);
+            await ph5Settle(tester);
+            expect(tester.takeException(), isNull);
+          });
+        }
+      }
+
+      for (final size in printWideSizes) {
+        ph5TestWidgets('$name ${size.width.toInt()}: A4 chosen, Print opens the dialog on A4, and the choice is saved', (tester) async {
+          PrinterSupport.debugOverride = false;
+          await pumpPh5(tester, build, size: size, pushed: true);
+          await tester.tap(find.text(_en.receipt_formatA4));
+          await ph5Settle(tester);
+          await tapPrint(tester, printButtonIcon().first);
+          await tester.pump();
+          expect(dialog().calls.single.format, PdfPageFormat.a4);
+          expectReceiptPdf(await pdfBytesOf(tester, dialog().calls.single), words: [number, total], roll: false);
+          expect((await tester.runAsync(SharedPreferences.getInstance))!.getString(ReceiptFormat.prefKey), 'a4');
+        });
+      }
+
+      ph5TestWidgets('$name 768 (no format choice shown): a saved A4 is still used', (tester) async {
+        PrinterSupport.debugOverride = false;
+        await pumpPh5(tester, build, size: const Size(768, 1024), pushed: true,
+            seed: (_) async => (await SharedPreferences.getInstance()).setString(ReceiptFormat.prefKey, 'a4'));
+        expect(find.text(_en.receipt_formatA4), findsNothing);
+        await tapPrint(tester, printButtonIcon().first);
+        await tester.pump();
+        expect(dialog().calls.single.format, PdfPageFormat.a4);
+      });
+
+      ph5TestWidgets('$name, Android and iOS: Thermal Print goes to Bluetooth, never the dialog', (tester) async {
+        PrinterSupport.debugOverride = true;
+        await pumpPh5(tester, build, size: const Size(360, 780), pushed: true);
+        await tapPrint(tester, printButtonIcon().first);
+        await ph5Settle(tester);
+        expect(dialog().calls, isEmpty);
+        expect(find.text(_en.common_noPrinterTitle), findsOneWidget, reason: 'the Bluetooth path: no printer connected');
+      });
+
+      ph5TestWidgets('$name, Android and iOS: a saved A4 still opens the system dialog (as before UX1c)', (tester) async {
+        PrinterSupport.debugOverride = true;
+        await pumpPh5(tester, build, size: const Size(360, 780), pushed: true,
+            seed: (_) async => (await SharedPreferences.getInstance()).setString(ReceiptFormat.prefKey, 'a4'));
+        await tapPrint(tester, printButtonIcon().first);
+        await tester.pump();
+        expect(dialog().calls.single.format, PdfPageFormat.a4);
+        expect(find.text(_en.common_noPrinterTitle), findsNothing);
+      });
+
+      ph5TestWidgets('$name: a cancelled dialog shows nothing', (tester) async {
+        PrinterSupport.debugOverride = false;
+        dialog().result = false;
+        await pumpPh5(tester, build, size: const Size(1200, 800), pushed: true);
+        await tapPrint(tester, printButtonIcon().first);
+        await ph5Settle(tester);
+        expect(dialog().calls, hasLength(1));
+        expect(find.text(_en.common_printFailed), findsNothing);
+      });
+
+      ph5TestWidgets('$name: a dialog that cannot open shows the friendly error with the Share / Save hint', (tester) async {
+        PrinterSupport.debugOverride = false;
+        dialog().error = Exception('NotAllowedError: print() blocked');
+        await pumpPh5(tester, build, size: const Size(1200, 800), pushed: true);
+        await tapPrint(tester, printButtonIcon().first);
+        await ph5Settle(tester);
+        expect(find.text(_en.common_printFailed), findsOneWidget);
+        expect(find.text(_en.receipt_printDialogHint), findsOneWidget);
+        expect(find.textContaining('NotAllowedError'), findsNothing);
+      });
+    }
+
   });
 }

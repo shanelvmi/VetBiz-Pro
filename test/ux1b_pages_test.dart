@@ -118,10 +118,14 @@ void main() {
   group('Print (owner decision (c): no printing change in UX1b)', () {
     String read(String path) => File(path).readAsStringSync().replaceAll('\r\n', '\n');
     for (final path in ['lib/screens/sales/receipt_preview_screen.dart', 'lib/screens/services/service_receipt_preview_screen.dart']) {
-      test('$path: A4 Print opens the system dialog directly; thermal as before', () {
+      // UX1c: Print goes through ReceiptPrinting (A4 and, on the web and
+      // desktop, Thermal: the system dialog; Thermal on Android and iOS: the
+      // Bluetooth path, kept in _printBluetooth). ux1c_print_test runs it.
+      test('$path: Print opens the system dialog directly or the Bluetooth path; no in-app step', () {
         final src = read(path);
         final print = src.substring(src.indexOf('  Future<void> _print() async {'), src.indexOf('  Future<void> _shareOrPrintA4Pdf() async {'));
-        expect(print, contains("if (_selectedFormat == 'a4') {\n      await _shareOrPrintA4Pdf();\n      return;\n    }"));
+        expect(print, contains('ReceiptPrinting.printReceipt('));
+        expect(print, contains('bluetooth: _printBluetooth,'));
         expect(print, contains('printerService.isConnected'));
         expect(print, isNot(contains('PdfPreview')), reason: 'no in-app preview after Print');
       });
