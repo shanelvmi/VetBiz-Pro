@@ -36,6 +36,10 @@ Already in the file before PAGE2 and reused: `types` CONTAINS + `nameLower`,
 `status` + `nameLower` (name search with a filter). No filter at all needs no
 composite index (`name`, `nameLower` or `phoneKey` alone).
 
+**PAGE2c:** the phone's Clients list searches `phoneKey` too, ordered by
+`phoneKey` then `__name__` ascending: the same two `phoneKey` indexes above
+cover it with a type or status filter. No index added or changed.
+
 **PAGE2b:** the A to Z browse with a filter now orders by `nameLower` (when
 every client has it), so it uses those same two `nameLower` indexes; the
 `status` + `name` and `types` + `name` ones serve the fallback order by
