@@ -1,6 +1,4 @@
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +20,8 @@ import 'package:vetbiz_pro/services/receipt_pdf_service.dart';
 import 'package:vetbiz_pro/theme/app_palette.dart';
 import 'package:vetbiz_pro/theme/app_theme.dart';
 import 'package:vetbiz_pro/utils/facility_display.dart';
+
+import 'helpers/pdf_text.dart';
 
 // FN1 (docs/design/facility_name_display.md, owner's Option A): the facility
 // name is shown exactly as typed on every receipt, PDF, report, header and
@@ -61,27 +61,6 @@ final _service = Service(
   providedByName: 'Asha',
   receiptNumber: 2,
 );
-
-/// Every text drawn in a PDF, in order, joined by spaces: the deflated
-/// content streams' literal strings (the standard fonts write `[(word)]TJ`).
-String _pdfText(Uint8List bytes) {
-  final raw = latin1.decode(bytes);
-  final words = <String>[];
-  for (final m in RegExp(r'stream\r?\n').allMatches(raw)) {
-    final end = raw.indexOf('endstream', m.end);
-    if (end < 0) continue;
-    final String content;
-    try {
-      content = latin1.decode(ZLibDecoder().convert(bytes.sublist(m.end, end)));
-    } on FormatException {
-      continue;
-    }
-    for (final t in RegExp(r'\(((?:\\.|[^\\)])*)\)').allMatches(content)) {
-      words.add(t.group(1)!);
-    }
-  }
-  return words.join(' ');
-}
 
 void _expectNameOnly(String text, List<String> typeWords, String where) {
   expect(text, contains(_name), reason: where);
@@ -145,11 +124,11 @@ void main() {
       });
 
       test('the sale A4 PDF', () async {
-        _expectNameOnly(_pdfText(await ReceiptPdfService.saleBytesFor(_sale, f)), typeWords, 'sale A4');
+        _expectNameOnly(pdfText(await ReceiptPdfService.saleBytesFor(_sale, f)), typeWords, 'sale A4');
       });
 
       test('the service A4 PDF', () async {
-        _expectNameOnly(_pdfText(await ReceiptPdfService.serviceBytesFor(_service, f)), typeWords, 'service A4');
+        _expectNameOnly(pdfText(await ReceiptPdfService.serviceBytesFor(_service, f)), typeWords, 'service A4');
       });
 
       test('the daily report PDF header and Facility row', () async {
@@ -163,7 +142,7 @@ void main() {
           generatedByName: 'Asha',
         );
         final doc = await DailyReportPdfService.build(report, facilityName: name);
-        _expectNameOnly(_pdfText(await doc.save()), typeWords, 'daily report');
+        _expectNameOnly(pdfText(await doc.save()), typeWords, 'daily report');
       });
 
       testWidgets('the sale receipt (thermal preview and details panel)', (tester) async {

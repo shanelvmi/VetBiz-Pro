@@ -139,26 +139,95 @@ class ReceiptPdfService {
   /// The A4 sale receipt for a facility as FacilityProvider.selectedFacility
   /// holds it: the one place a preview turns the facility into the receipt's
   /// header (FN1 tests).
-  static Future<Uint8List> saleBytesFor(Sale sale, Map<String, dynamic>? facility) => buildSaleBytes(
-        sale,
-        facilityName: FacilityDisplay.name(facility?['name'], fallback: 'Facility'),
-        facilityPhone: facility?['phone'],
-        facilityEmail: facility?['email'],
-        facilityAddress: facility?['address'],
-        facilityTagline: facility?['tagline'],
-        facilityTin: facility?['tin'],
-      );
+  static Future<Uint8List> saleBytesFor(Sale sale, Map<String, dynamic>? facility) {
+    return buildSaleBytes(
+      sale,
+      facilityName: FacilityDisplay.name(facility?['name'], fallback: 'Facility'),
+      facilityPhone: facility?['phone'],
+      facilityEmail: facility?['email'],
+      facilityAddress: facility?['address'],
+      facilityTagline: facility?['tagline'],
+      facilityTin: facility?['tin'],
+    );
+  }
 
   /// Same as saleBytesFor, for a Service receipt.
-  static Future<Uint8List> serviceBytesFor(Service service, Map<String, dynamic>? facility) => buildServiceBytes(
-        service,
-        facilityName: FacilityDisplay.name(facility?['name'], fallback: 'Facility'),
-        facilityPhone: facility?['phone'],
-        facilityEmail: facility?['email'],
-        facilityAddress: facility?['address'],
-        facilityTagline: facility?['tagline'],
-        facilityTin: facility?['tin'],
-      );
+  static Future<Uint8List> serviceBytesFor(Service service, Map<String, dynamic>? facility) {
+    return buildServiceBytes(
+      service,
+      facilityName: FacilityDisplay.name(facility?['name'], fallback: 'Facility'),
+      facilityPhone: facility?['phone'],
+      facilityEmail: facility?['email'],
+      facilityAddress: facility?['address'],
+      facilityTagline: facility?['tagline'],
+      facilityTin: facility?['tin'],
+    );
+  }
+
+  /// The number a receipt is known by: its receipt number, or the start of
+  /// its id for a record saved before numbering. Shown as Receipt # and used
+  /// to name the print job.
+  static String receiptRef(int? receiptNumber, String id) =>
+      receiptNumber?.toString() ?? id.substring(0, id.length < AppRules.fallbackReceiptIdLength ? id.length : AppRules.fallbackReceiptIdLength);
+
+  // ---------- What a receipt says (shared by every receipt layout) ----------
+
+  static List<(String, String)> _saleDetails(Sale sale) => [
+        ('Receipt #', receiptRef(sale.receiptNumber, sale.id)),
+        ('Date', _dateTime.format(sale.timestamp)),
+        ('Customer', sale.clientName ?? 'Walk-in'),
+        ('Payment Method', PaymentMethod.shownKey(sale.paymentMethod ?? PaymentMethod.onCredit)),
+      ];
+
+  static List<List<String>> _saleRows(Sale sale) => sale.items
+      .map((item) => [
+            item.category.isNotEmpty ? '${item.name}\n${item.category}' : item.name,
+            '${item.quantity}',
+            Money.unitPricePlain(item.unitPrice),
+            Money.plain(item.quantity * item.unitPrice - item.discount),
+          ])
+      .toList();
+
+  static _Totals _saleTotals(Sale sale) {
+    final discountTotal = sale.items.fold(0.0, (sum, i) => sum + i.discount);
+    return _Totals(
+      subtotal: sale.totalAmount + discountTotal,
+      discount: discountTotal,
+      total: sale.totalAmount,
+      paid: sale.totalPaid,
+    );
+  }
+
+  static DateTime _serviceDate(Service service) => service.serviceDate ?? AppClock.now();
+
+  static List<(String, String)> _serviceDetails(Service service) => [
+        ('Receipt #', receiptRef(service.receiptNumber, service.id)),
+        ('Date', _dateTime.format(_serviceDate(service))),
+        ('Customer', service.clientName ?? 'Walk-in'),
+        ('Provided By', service.providedByName ?? 'N/A'),
+        ('Payment Method', PaymentMethod.shownKey(service.paymentMethod ?? PaymentMethod.onCredit)),
+      ];
+
+  static List<List<String>> _serviceRows(Service service) {
+    final itemsUsedTotal = service.itemsUsed.fold(0.0, (sum, item) {
+      final p = item['price'];
+      return sum + (p is num ? p.toDouble() : 0.0);
+    });
+    final serviceFeePortion = service.totalAmount - itemsUsedTotal;
+    return [
+      [service.name, '1', Money.plain(serviceFeePortion), Money.plain(serviceFeePortion)],
+      for (final item in service.itemsUsed)
+        [
+          (item['itemName'] ?? '').toString(),
+          '1',
+          Money.plain((item['price'] is num) ? (item['price'] as num).toDouble() : 0.0),
+          Money.plain((item['price'] is num) ? (item['price'] as num).toDouble() : 0.0),
+        ],
+    ];
+  }
+
+  static _Totals _serviceTotals(Service service) =>
+      _Totals(subtotal: service.totalAmount, discount: 0, total: service.totalAmount, paid: service.totalPaid);
 
   // ---------- Sale document ----------
 
@@ -172,11 +241,7 @@ class ReceiptPdfService {
     String? facilityTin,
   }) async {
     final doc = pw.Document();
-    final balance = sale.totalAmount - sale.totalPaid;
-    final statusText = balance > 0 ? (sale.totalPaid > 0 ? 'Partially Paid' : 'Balance Due') : 'Paid in Full';
-    final statusColor = balance > 0 ? _red : _green;
-    final discountTotal = sale.items.fold(0.0, (sum, i) => sum + i.discount);
-    final subtotal = sale.totalAmount + discountTotal;
+    final totals = _saleTotals(sale);
 
     doc.addPage(
       pw.MultiPage(
@@ -194,33 +259,11 @@ class ReceiptPdfService {
             facilityTin: facilityTin,
           ),
           pw.SizedBox(height: AppSpacing.s16),
-          _metaSection([
-            _kvPair('Receipt #', sale.receiptNumber?.toString() ?? sale.id.substring(0, sale.id.length < AppRules.fallbackReceiptIdLength ? sale.id.length : AppRules.fallbackReceiptIdLength)),
-            _kvPair('Date', _dateTime.format(sale.timestamp)),
-            _kvPair('Customer', sale.clientName ?? 'Walk-in'),
-            _kvPair('Payment Method', PaymentMethod.shownKey(sale.paymentMethod ?? PaymentMethod.onCredit)),
-          ]),
+          _metaSection([for (final (label, value) in _saleDetails(sale)) _kvPair(label, value)]),
           pw.SizedBox(height: AppSpacing.s14),
-          _itemsTable(
-            sale.items
-                .map((item) => [
-                      item.category.isNotEmpty ? '${item.name}\n${item.category}' : item.name,
-                      '${item.quantity}',
-                      Money.unitPricePlain(item.unitPrice),
-                      Money.plain(item.quantity * item.unitPrice - item.discount),
-                    ])
-                .toList(),
-          ),
+          _itemsTable(_saleRows(sale)),
           pw.SizedBox(height: AppSpacing.s12),
-          _totalsBlock(
-            subtotal: subtotal,
-            discount: discountTotal,
-            total: sale.totalAmount,
-            paid: sale.totalPaid,
-            balance: balance,
-            statusText: statusText,
-            statusColor: statusColor,
-          ),
+          _totalsBlock(totals),
           pw.SizedBox(height: AppSpacing.s20),
           _thankYouBlock(),
         ],
@@ -242,21 +285,13 @@ class ReceiptPdfService {
     String? facilityTin,
   }) async {
     final doc = pw.Document();
-    final balance = service.totalAmount - service.totalPaid;
-    final statusText = balance > 0 ? (service.totalPaid > 0 ? 'Partially Paid' : 'Balance Due') : 'Paid in Full';
-    final statusColor = balance > 0 ? _red : _green;
-    final itemsUsedTotal = service.itemsUsed.fold(0.0, (sum, item) {
-      final p = item['price'];
-      return sum + (p is num ? p.toDouble() : 0.0);
-    });
-    final serviceFeePortion = service.totalAmount - itemsUsedTotal;
-    final serviceDate = service.serviceDate ?? AppClock.now();
+    final totals = _serviceTotals(service);
 
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.fromLTRB(AppSpacing.s32, AppSpacing.s28, AppSpacing.s32, AppSpacing.s28),
-        header: (context) => _pageHeader('Service Receipt', facilityName, serviceDate, context.pageNumber, context.pagesCount),
+        header: (context) => _pageHeader('Service Receipt', facilityName, _serviceDate(service), context.pageNumber, context.pagesCount),
         footer: (context) => _pageFooter(context.pageNumber, context.pagesCount),
         build: (context) => [
           _facilityHeaderBlock(
@@ -268,34 +303,11 @@ class ReceiptPdfService {
             facilityTin: facilityTin,
           ),
           pw.SizedBox(height: AppSpacing.s16),
-          _metaSection([
-            _kvPair('Receipt #', service.receiptNumber?.toString() ?? service.id.substring(0, service.id.length < AppRules.fallbackReceiptIdLength ? service.id.length : AppRules.fallbackReceiptIdLength)),
-            _kvPair('Date', _dateTime.format(serviceDate)),
-            _kvPair('Customer', service.clientName ?? 'Walk-in'),
-            _kvPair('Provided By', service.providedByName ?? 'N/A'),
-            _kvPair('Payment Method', PaymentMethod.shownKey(service.paymentMethod ?? PaymentMethod.onCredit)),
-          ]),
+          _metaSection([for (final (label, value) in _serviceDetails(service)) _kvPair(label, value)]),
           pw.SizedBox(height: AppSpacing.s14),
-          _itemsTable([
-            [service.name, '1', Money.plain(serviceFeePortion), Money.plain(serviceFeePortion)],
-            for (final item in service.itemsUsed)
-              [
-                (item['itemName'] ?? '').toString(),
-                '1',
-                Money.plain((item['price'] is num) ? (item['price'] as num).toDouble() : 0.0),
-                Money.plain((item['price'] is num) ? (item['price'] as num).toDouble() : 0.0),
-              ],
-          ]),
+          _itemsTable(_serviceRows(service)),
           pw.SizedBox(height: AppSpacing.s12),
-          _totalsBlock(
-            subtotal: service.totalAmount,
-            discount: 0,
-            total: service.totalAmount,
-            paid: service.totalPaid,
-            balance: balance,
-            statusText: statusText,
-            statusColor: statusColor,
-          ),
+          _totalsBlock(totals),
           pw.SizedBox(height: AppSpacing.s20),
           _thankYouBlock(),
         ],
@@ -426,15 +438,7 @@ class ReceiptPdfService {
     );
   }
 
-  static pw.Widget _totalsBlock({
-    required double subtotal,
-    required double discount,
-    required double total,
-    required double paid,
-    required double balance,
-    required String statusText,
-    required PdfColor statusColor,
-  }) {
+  static pw.Widget _totalsBlock(_Totals t) {
     pw.Widget row(String label, String value, {bool bold = false, PdfColor? color}) {
       return pw.Padding(
         padding: const pw.EdgeInsets.symmetric(vertical: AppSpacing.s2),
@@ -455,25 +459,25 @@ class ReceiptPdfService {
         child: pw.Column(
           crossAxisAlignment: pw.CrossAxisAlignment.stretch,
           children: [
-            if (discount > 0) ...[
-              row('Subtotal', Money.format(subtotal)),
-              row('Discount', Money.format(-discount)),
+            if (t.discount > 0) ...[
+              row('Subtotal', Money.format(t.subtotal)),
+              row('Discount', Money.format(-t.discount)),
             ],
             pw.Container(
               margin: const pw.EdgeInsets.symmetric(vertical: AppSpacing.s4),
               padding: const pw.EdgeInsets.symmetric(horizontal: AppSpacing.s8, vertical: AppSpacing.s6),
               color: _lightGrey,
-              child: row('TOTAL', Money.format(total), bold: true),
+              child: row('TOTAL', Money.format(t.total), bold: true),
             ),
-            row('Paid', Money.format(paid)),
-            if (balance > 0) row('Balance', Money.format(balance), bold: true, color: _red),
+            row('Paid', Money.format(t.paid)),
+            if (t.balance > 0) row('Balance', Money.format(t.balance), bold: true, color: _red),
             pw.SizedBox(height: AppSpacing.s6),
             pw.Align(
               alignment: pw.Alignment.centerRight,
               child: pw.Container(
                 padding: const pw.EdgeInsets.symmetric(horizontal: AppSpacing.s8, vertical: AppSpacing.s3),
-                decoration: pw.BoxDecoration(color: statusColor == _red ? _redPillBg : _greenPillBg),
-                child: pw.Text(statusText, style: pw.TextStyle(fontSize: AppFontSize.f10, fontWeight: pw.FontWeight.bold, color: statusColor)),
+                decoration: pw.BoxDecoration(color: t.statusColor == _red ? _redPillBg : _greenPillBg),
+                child: pw.Text(t.statusText, style: pw.TextStyle(fontSize: AppFontSize.f10, fontWeight: pw.FontWeight.bold, color: t.statusColor)),
               ),
             ),
           ],
@@ -493,4 +497,18 @@ class ReceiptPdfService {
       ),
     );
   }
+}
+
+/// A receipt's totals and its payment status.
+class _Totals {
+  final double subtotal;
+  final double discount;
+  final double total;
+  final double paid;
+
+  const _Totals({required this.subtotal, required this.discount, required this.total, required this.paid});
+
+  double get balance => total - paid;
+  String get statusText => balance > 0 ? (paid > 0 ? 'Partially Paid' : 'Balance Due') : 'Paid in Full';
+  PdfColor get statusColor => balance > 0 ? ReceiptPdfService._red : ReceiptPdfService._green;
 }
