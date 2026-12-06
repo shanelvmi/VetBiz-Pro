@@ -1024,7 +1024,8 @@ class _ClientsScreenState extends State<ClientsScreen> {
         // Nothing secondary on this screen: no overflow menu.
         menu: const [],
         searchController: _searchController,
-        searchHint: l10n.clients_searchByNameHint,
+        // PAGE2c: the phone search finds a name or a phone number, as PC/tablet.
+        searchHint: l10n.debtors_debtorSearchHint,
         onSearchChanged: _onSearchChanged,
         onSearchClosed: () {
           _searchController.clear();
