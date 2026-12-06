@@ -1876,12 +1876,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get clients_lastAdded => 'Last Added';
 
   @override
-  String get clients_searchHint => 'Search by name, phone, address...';
-
-  @override
-  String get clients_searchByNameHint => 'Search by name';
-
-  @override
   String get clients_deleteTitle => 'Delete Client';
 
   @override
@@ -1926,9 +1920,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get clients_saveShare => 'Save / Share';
-
-  @override
-  String get clients_searchingNote => 'Searching by name (across all types)';
 
   @override
   String clients_newRecords(int count) {

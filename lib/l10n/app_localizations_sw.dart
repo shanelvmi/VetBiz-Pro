@@ -1888,12 +1888,6 @@ class AppLocalizationsSw extends AppLocalizations {
   String get clients_lastAdded => 'Aliyeongezwa Mwisho';
 
   @override
-  String get clients_searchHint => 'Tafuta kwa jina, simu, anwani...';
-
-  @override
-  String get clients_searchByNameHint => 'Tafuta kwa jina';
-
-  @override
   String get clients_deleteTitle => 'Futa Mteja';
 
   @override
@@ -1938,9 +1932,6 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get clients_saveShare => 'Hifadhi / Shiriki';
-
-  @override
-  String get clients_searchingNote => 'Inatafuta kwa jina (katika aina zote)';
 
   @override
   String clients_newRecords(int count) {

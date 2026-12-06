@@ -3446,18 +3446,6 @@ abstract class AppLocalizations {
   /// **'Last Added'**
   String get clients_lastAdded;
 
-  /// Clients search box hint.
-  ///
-  /// In en, this message translates to:
-  /// **'Search by name, phone, address...'**
-  String get clients_searchHint;
-
-  /// Phone Clients search box hint: the phone search matches the start of the name only.
-  ///
-  /// In en, this message translates to:
-  /// **'Search by name'**
-  String get clients_searchByNameHint;
-
   /// Delete confirmation title.
   ///
   /// In en, this message translates to:
@@ -3541,12 +3529,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Save / Share'**
   String get clients_saveShare;
-
-  /// Note under the search box while searching.
-  ///
-  /// In en, this message translates to:
-  /// **'Searching by name (across all types)'**
-  String get clients_searchingNote;
 
   /// Banner when new clients arrived while the list was open.
   ///

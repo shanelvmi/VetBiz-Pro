@@ -561,8 +561,6 @@ clients_newThisMonth,New This Month,Wapya Mwezi Huu,Clients metric card title.,d
 clients_mostActiveType,Most Active Type,Aina Inayoongoza,Clients metric card: the client type with most clients.,draft
 clients_percentOfClients,{percent}% of clients,{percent}% ya wateja,"Beside the Most Active Type metric; percent is a whole number.",draft
 clients_lastAdded,Last Added,Aliyeongezwa Mwisho,Clients metric card: the newest client.,draft
-clients_searchHint,"Search by name, phone, address...","Tafuta kwa jina, simu, anwani...",Clients search box hint.,draft
-clients_searchByNameHint,Search by name,Tafuta kwa jina,Phone Clients search box hint: the phone search matches the start of the name only.,draft
 clients_deleteTitle,Delete Client,Futa Mteja,Delete confirmation title.,draft
 clients_deleteFailed,Couldn't delete the client,Imeshindwa kufuta mteja,Message when deleting failed.,draft
 clients_deleteToTrashBody,"""{name}"" moves to Trash. You can undo this now or restore it from Trash for 30 days.","""{name}"" anahamishiwa Tupio. Unaweza kutendua sasa au kumrejesha kutoka Tupio ndani ya siku 30.",Delete client dialog text.,draft
@@ -577,7 +575,6 @@ clients_joinedOn,Joined On,Alijiunga Tarehe,Table header and details label: when
 clients_totalTransactions,Total Transactions,Jumla ya Miamala,Details label: the client's number of payments.,draft
 clients_totalSpent,Total Spent,Jumla Aliyotumia,Details label: what the client has paid in total.,draft
 clients_saveShare,Save / Share,Hifadhi / Shiriki,Button that saves or shares the client card image.,draft
-clients_searchingNote,Searching by name (across all types),Inatafuta kwa jina (katika aina zote),Note under the search box while searching.,draft
 clients_newRecords,"{count, plural, =1{1 new client available} other{{count} new clients available}}","{count, plural, =1{Mteja 1 mpya yupo} other{Wateja {count} wapya wapo}}",Banner when new clients arrived while the list was open.,draft
 clients_emptySearch,"No clients match ""{query}""","Hakuna wateja wanaolingana na ""{query}""",Clients list when the search finds nobody.,draft
 clients_empty,No clients found,Hakuna wateja waliopatikana,Clients list when it is empty.,draft
