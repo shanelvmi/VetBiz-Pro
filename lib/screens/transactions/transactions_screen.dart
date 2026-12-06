@@ -15,6 +15,10 @@ import '../../widgets/toolbar_layout.dart';
 import '../../providers/user_role_provider.dart';
 import '../../widgets/payment_method_selector.dart';
 import '../../services/receipt_printer_service.dart';
+import '../../services/receipt_pdf_service.dart';
+import '../../data/receipt_format.dart';
+import '../../utils/receipt_printing.dart';
+import '../../utils/receipt_texts.dart';
 import '../settings/printer_settings_screen.dart';
 import 'add_transaction_screen.dart';
 import '../../config/money.dart';
@@ -625,7 +629,27 @@ class _TransactionScreenState extends State<TransactionScreen> {
     }
   }
 
+  // UX1c: through ReceiptPrinting, always Thermal (Transactions has no A4
+  // receipt): the Bluetooth printer on Android and iOS
+  // (_printTransactionBluetooth, unchanged), the system print dialog with
+  // the 80 mm transaction PDF on the web and desktop. Nothing is awaited
+  // before it (the web needs the tap).
   Future<void> _printTransaction(TransactionModel tx) async {
+    final usesDialog = !ReceiptPrinting.usesBluetooth(ReceiptFormat.thermal);
+    if (usesDialog) setState(() => _isPrinting = true);
+    try {
+      await ReceiptPrinting.printReceipt(
+        format: ReceiptFormat.thermal,
+        documentName: ReceiptTexts.printJobName(ReceiptPdfService.transactionRef(tx) ?? ReceiptPdfService.receiptRef(null, tx.id)),
+        buildPdf: () => ReceiptPdfService.transactionRollBytes(tx),
+        bluetooth: () => _printTransactionBluetooth(tx),
+      );
+    } finally {
+      if (usesDialog && mounted) setState(() => _isPrinting = false);
+    }
+  }
+
+  Future<void> _printTransactionBluetooth(TransactionModel tx) async {
     setState(() => _isPrinting = true);
     final printerService = ReceiptPrinterService();
 
