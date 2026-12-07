@@ -830,6 +830,7 @@ async function snapshotFacility(facilityId, day) {
       sellableStock,
       recordedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+    await removeStaleStockParts(stockRef, day, 0);
     return;
   }
   const parts = [];
@@ -854,7 +855,44 @@ async function snapshotFacility(facilityId, day) {
       recordedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
   }
+  await removeStaleStockParts(stockRef, day, parts.length);
   await stockRef.doc(day).delete();
+}
+
+// ONE ATTEMPT PER RUN (BE1b-4). A facility gets SNAPSHOT_MAX_ATTEMPTS runs
+// before the day gives up on it. Two runs that overlap (a repeated delivery,
+// or a second copy of the job) both fail on the same facility, and each
+// added one, so it reached the limit after fewer real runs. Now the job
+// document remembers which run last counted a failure for each facility
+// (attemptRuns), and the count goes up only for a run it hasn't counted,
+// in a transaction. Returns the count after.
+async function countFailedAttempt(jobRef, day, facilityId, runId) {
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(jobRef);
+    const job = snap.exists ? snap.data() : {};
+    const attempts = (job.attempts && job.attempts[facilityId]) || 0;
+    // A new day has begun, or this run was already counted.
+    if (job.day !== day || (job.attemptRuns && job.attemptRuns[facilityId] === runId)) return attempts;
+    tx.update(jobRef, { [`attempts.${facilityId}`]: attempts + 1, [`attemptRuns.${facilityId}`]: runId });
+    return attempts + 1;
+  });
+}
+
+// STALE PARTS (BE1b-4). The day's stock can be written more than once (a
+// facility retried by a later run, or two runs at once), and the number of
+// parts depends on how many products there were at the time. A part left
+// from a write with more parts, {day}_p3 after a write of two, would hold
+// stock the newest write doesn't, under a partCount that disagrees. So after
+// each write, the day's parts past the ones just written go; after a
+// one-document write, all of them. Found by the part's own `day` field
+// (one-field query: no composite index), and by its id, so nothing else in
+// the collection is touched.
+async function removeStaleStockParts(stockRef, day, keep) {
+  const parts = await stockRef.where("day", "==", day).get();
+  for (const doc of parts.docs) {
+    const isPart = doc.id.startsWith(`${day}_p`);
+    if (isPart && !(Number(doc.data().part) <= keep)) await doc.ref.delete();
+  }
 }
 
 exports.recordDailySnapshots = onSchedule(
@@ -873,14 +911,23 @@ exports.recordDailySnapshots = onSchedule(
   const today = dayKeyEAT(new Date(ranAt.getTime() - 24 * 60 * 60 * 1000)); // YYYY-MM-DD, the day that ended
 
   const started = Date.now();
+  // Which run this is (BE1b-4): the scheduled time names it, so two
+  // deliveries of the same run, or a second copy of the job, are the same
+  // run. A run by hand has no scheduled time and counts as its own.
+  const runId = event && event.scheduleTime ? String(event.scheduleTime) : `unscheduled-${Date.now()}-${Math.random()}`;
 
+  // The day's progress document is started in a transaction (BE1b-4): two
+  // runs that overlap can't both start it, the later one wiping what the
+  // earlier one had already recorded.
   const jobRef = db.collection("_jobs").doc(SNAPSHOT_JOB);
-  const jobSnap = await jobRef.get();
-  let job = jobSnap.exists ? jobSnap.data() : null;
-  if (!job || job.day !== today) {
-    job = { day: today, done: {}, attempts: {}, complete: false };
-    await jobRef.set(job);
-  }
+  const job = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(jobRef);
+    const current = snap.exists ? snap.data() : null;
+    if (current && current.day === today) return current;
+    const fresh = { day: today, done: {}, attempts: {}, attemptRuns: {}, complete: false };
+    tx.set(jobRef, fresh);
+    return fresh;
+  });
   if (job.complete) return; // the day is done; a later run reads only this
 
   const facilitiesSnap = await db.collection("facilities").get();
@@ -900,9 +947,8 @@ exports.recordDailySnapshots = onSchedule(
       job.done[facilityId] = true;
       await jobRef.update({ [`done.${facilityId}`]: true });
     } catch (error) {
-      job.attempts[facilityId] = (job.attempts[facilityId] || 0) + 1;
+      job.attempts[facilityId] = await countFailedAttempt(jobRef, today, facilityId, runId);
       console.error(`Error recording daily snapshot for facility ${facilityId} (attempt ${job.attempts[facilityId]}):`, error);
-      await jobRef.update({ [`attempts.${facilityId}`]: admin.firestore.FieldValue.increment(1) });
     }
   }
 

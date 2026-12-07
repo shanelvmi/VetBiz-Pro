@@ -52,8 +52,6 @@ async function withSlowCommits(msPerCommit, fn) {
 const daysAgo = (n) => FakeTimestamp.fromDate(new Date(Date.now() - n * 24 * 3600 * 1000));
 const RUN = { scheduleTime: "2026-03-01T21:00:00.000Z" }; // 00:00 EAT on the 2nd
 const DAY = "2026-03-01";
-// Skipped until the change each one checks is in (BE1b-4 (6)).
-const PENDING6 = { skip: "pending BE1b-4 (6)" };
 
 describe("BE1b-4: where and when", () => {
   const expected = {
@@ -172,7 +170,7 @@ describe("BE1b-4: two runs at once do no harm", () => {
     assert.deepEqual(db().all("facilities/R/notifications"), []);
   });
 
-  test("recordDailySnapshots: the same snapshot, and a failure counted once for the run", PENDING6, async () => {
+  test("recordDailySnapshots: the same snapshot, and a failure counted once for the run", async () => {
     index.reset();
     for (const id of ["A", "B"]) {
       db().seed("facilities", id, { name: id });
@@ -197,7 +195,7 @@ describe("BE1b-4: two runs at once do no harm", () => {
   });
 });
 
-describe("BE1b-4: recordDailySnapshots leaves no stale stock part", PENDING6, () => {
+describe("BE1b-4: recordDailySnapshots leaves no stale stock part", () => {
   test("rewritten with fewer parts, the extra parts go; rewritten as one document, every part goes", async () => {
     index.reset();
     db().seed("facilities", "BIG", { name: "Big" });
