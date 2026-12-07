@@ -1,0 +1,315 @@
+# Backend audit (BE1a)
+
+Read-only audit of `functions/` (index.js, membership.js, scripts, test), `firestore.rules`,
+`storage.rules`, `firebase.json` and `firestore_rules_tests/`, written before BE1b (move to
+africa-south1 and hardening) and BE1c (App Check). Nothing was changed or deployed.
+
+Line numbers are for commit `336756d`. The per-function settings in section 1 were read from the
+code itself (each export's `__endpoint`, loaded locally with Node; nothing was contacted).
+What is deployed in the project today was NOT checked (no firebase or gcloud command was run).
+
+## 0. Findings (most severe first)
+
+| # | Sev | Where | What | Recommended fix | Part |
+|---|-----|-------|------|-----------------|------|
+| 1 | High | firestore.rules:22-24, membership.js:539-547 | A **pending** (not yet approved) assistant is in `facilityIds` from the moment they join, and the rules never look at `status`. Before any approval they can read and write every sale, client, debt and payment of the facility straight from the database; approval only gates the app's screens. Same for a deactivated person until their token expires (C2 covers that part). | Facility-data rules require `status == 'active'` (read from the same `users` document `isInFacility` already fetches, so no extra document read; whether that was the cause of the slowdown noted at rules:8-18 is unknown). Rules tests for a pending assistant. | BE1b (rules) |
+| 2 | High | index.js:107-177, 195-223, 242-301, 318-367 | The four aggregate triggers add with `FieldValue.increment` and no record of which event they handled. Firestore triggers are delivered at least once, so a repeat doubles the figures. Each one also makes two separate writes (147 and 162), so a crash between them leaves half a change, and retry is off (`retry=false`), so a failed event is lost for good. | One batch per event: `create` a marker document keyed on the event, plus the increments. A repeat fails the `create` and changes nothing. TTL on the markers. Needed **before** the region move (section 6). | BE1b |
+| 3 | High | index.js:664-728 | `recordDailySnapshots` reads **every** product and **every** debt of **every** facility, one facility after another, in one run with the default 60 s timeout. With large facilities it times out partway and the facilities after that point get no snapshot that day. `dailyStockSnapshots` holds one map entry per product in one document, which passes the 1 MiB document limit at roughly 30,000 to 40,000 products. | Fan out one task per facility (task queue), or keep running totals (stock value, outstanding debt) updated by triggers and use `count()`/`sum()` aggregations. Set `timeoutSeconds` and `memory`. Split the stock map once it is large. | BE1b |
+| 4 | High | index.js:490-580, 870-1104 | `wipeFacilityData`, `deleteFacility` and `deleteOwnFacility` run `recursiveDelete` inside a 1st-gen callable with the default 60 s timeout, so a large facility is left half-deleted. Every sale, service and transaction deleted also fires the summary triggers, which write negative increments into `dailySummaries` and the other summaries **after** they were wiped. This brings back summary documents under a wiped facility, or under a facility that no longer exists. | Triggers skip when the facility document is missing or carries a `wipeStartedAt` later than the event. Run the deletion as a resumable task with a longer timeout. Delete the summaries last. | BE1b |
+| 5 | Med | index.js:1226-1442 | The four notification triggers use `.add()` (a random id), so a repeated event, or two copies running during the region move, gives duplicate notifications. | Deterministic id (`paymentReceived_<paymentId>`, `serviceRecorded_<id>`, `newClient_<id>`, and for products the event key plus the type) written with `create()`, treating already-exists as done. | BE1b |
+| 6 | Med | index.js (all 19 not in membership) | 19 functions run in the default region (us-central1), 5 of them 1st gen; the database is in africa-south1. Every trigger event and every callable crosses continents. | Section 6. | BE1b |
+| 7 | Med | all 16 callables | No App Check and no `maxInstances` on any callable. Firebase Auth sign-up is open, so a script can create unlimited accounts, call `registerOwner` with each one (unlimited facilities and trials), and get 5 new invite-code guesses per new uid. | `enforceAppCheck` (BE1c); `maxInstances` per function (BE1b). | BE1c / BE1b |
+| 8 | Med | index.js:45-87, 393-430 | Archive stall: when the 300 oldest old sales (or services) all still owe money, `archivedCount === 0` stops the loop, so nothing newer is ever archived. The same 300 documents are read again every day and the live collections keep growing. | Continue from the last document (`startAfter`), or filter on `paymentStatus == 'Paid'` (needs an index). | BE1b |
+| 9 | Med | firestore.rules:301-304, 323-324 | Any member can write any field of a client, including `balance`. An assistant can lower a client's `balance` and delete the debt in the same batch, which `isLoweringClientBalance` accepts, so a debt is forgiven with no payment recorded. | Debt delete by a non-admin also requires a payment created in the same write (`existsAfter`), or a balance drop of exactly `amountOwed`. Rules for the fields an assistant may change on a client. | BE1b (rules) |
+| 10 | Med | index.js:449-580 | `wipeFacilityData` leaves `dailySnapshots`, `dailyStockSnapshots`, `dailyReports` (and `private/`), `notifications`, `notificationState`, `counters`, `stockAdditions` and `stock_adjustments`. It also returns `success: true` when a subcollection failed (572-576). The dialog says "All records of sales, products, clients, and transactions". Whether reports, stock logs and counters should go too is the owner's decision. | Owner decides the list; return the subcollections that failed. | BE1b |
+| 11 | Med | index.js:1494, membership.js:348-352 | A caller with no account is rate-limited by `rawRequest.ip`. Whether that is the real client address behind Google's front end is **unknown**. If it is a shared proxy address, one person who fails 5 times locks every signed-out invite check for 15 minutes. | Log the hash from two networks once to settle it. If the address is shared, use `x-forwarded-for` (first hop). | BE1b |
+| 12 | Low | firestore.rules:294, 274, 446-451 | Sales, transactions and payments are created with almost no field checks. The date can be any date (it lands in another day's summary), and the amounts and status are whatever the client sends. This stays inside the person's own facility. | Server-time or bounded dates; `paymentStatus` matching the amounts on create (as for services). | BE1b (rules) |
+| 13 | Low | index.js:104, 205, 239, 315, 667 | Day keys are UTC (`toISOString`). The app builds local-date keys (sales_summary_service.dart:104). A sale between 00:00 and 03:00 EAT is filed under the day before. The snapshot taken at 00:00 EAT is named for the UTC date, which is the day that just ended. | Key on EAT (+3 h, no DST), the same as `trialExpiry`. Whether the app passes local or UTC dates is **unknown**. | BE1b |
+| 14 | Low | index.js:1147-1171 | `platformRemoveUser` deletes the Auth account of any uid that has no profile **before** checking whether that uid is a Platform Admin. A Platform Admin with no `users` document could lose their sign-in this way. | Do the target check first. | BE1b |
+| 15 | Low | firestore.rules:416-421 | Every member reads every notification. The `audience: "admins"` notices (for example a pending assistant's name) are hidden only in the app (`isVisibleTo`). Any member can also set `readAt` on them. | Rule: `audience != 'admins' \|\| isAdmin()` (the app's queries would need the same filter). | BE1b (rules) |
+| 16 | Low | index.js:1033-1045 | `deleteOwnFacility` is blocked only by `role == 'assistant'`. A Co-admin of the facility is removed with no warning. | Owner decides; if needed, block on Co-admins too. | BE1b |
+| 17 | Low | firestore.rules:209 + membership.js:472 | A person can delete their own profile and then call `registerOwner` again, which gives a fresh trial. (A new email address gives the same result.) | Keep a server-only record of uids that used a trial. | BE1c |
+| 18 | Low | index.js:966, 1101, 1191 | Three callables return raw internal error text. | Log it; return a fixed message. | BE1b |
+
+## 1. Inventory (30 exported functions)
+
+Nothing sets `timeoutSeconds`, `memory`, `maxInstances`, `minInstances` or `enforceAppCheck`
+anywhere, so every function runs with the defaults:
+
+- 1st gen: 60 s timeout, 256 MB, no instance cap.
+- 2nd gen: 60 s timeout, 256 MiB, concurrency 80, at most 100 instances.
+- Firestore triggers: `retry=false`. Schedules: no retry configured.
+
+"Region should be" is africa-south1 for all 30.
+
+| Function | Gen | Trigger | Region today | Reads | Writes | Who may call / fires on |
+|---|---|---|---|---|---|---|
+| archiveOldSales | v2 | schedule "every 24 hours" (UTC) | us-central1 (default) | facilities (all); sales `updatedAt < cutoff` limit 300, up to 10 times per facility | archived_sales set, sales delete (one batch) | Cloud Scheduler |
+| archiveOldServices | v2 | schedule "every 24 hours" | us-central1 | facilities (all); services, same as sales | archived_services, services delete | Scheduler |
+| purgeOldTrash | v2 | schedule "every 24 hours" | us-central1 | facilities (all); 5 trash_* collections, `deletedAt < cutoff` limit 300 | trash delete; products/{id}/batches recursiveDelete | Scheduler |
+| recordDailySnapshots | v2 | schedule 00:00 Africa/Dar_es_Salaam | us-central1 | facilities (all); **all** products, **all** debts, clients count() | dailySnapshots/{UTC date}, dailyStockSnapshots/{UTC date} | Scheduler |
+| checkSubscriptionExpiry | v2 | schedule 00:30 Africa/Dar_es_Salaam | us-central1 | facilities (all); notifications/subscription_expiring | that one notification (set merge, or delete) | Scheduler |
+| updateDailySalesSummary | v2 | Firestore written facilities/{f}/sales/{s} | us-central1 | archived_sales/{s} (on delete) | dailySummaries/{day} increments | any sale write |
+| updateDailyCollections | v2 | Firestore created .../payments/{p} | us-central1 | none | dailyCollections/{day} increments | any payment create |
+| updateDailyServiceSummary | v2 | Firestore written .../services/{s} | us-central1 | archived_services/{s} (on delete) | dailyServiceSummaries/{day} | any service write |
+| updateDailyTransactionSummary | v2 | Firestore written .../transactions/{t} | us-central1 | none | dailyTransactionSummaries/{day} | any transaction write |
+| notifyOnPaymentReceived | v2 | Firestore created .../payments/{p} | us-central1 | clients/{clientId} | notifications add() | any payment create |
+| notifyOnServiceRecorded | v2 | Firestore created .../services/{s} | us-central1 | none | notifications add() | any service create |
+| notifyOnNewClient | v2 | Firestore created .../clients/{c} | us-central1 | none | notifications add() | any client create |
+| notifyOnProductStatusChange | v2 | Firestore updated .../products/{p} | us-central1 | none | 0 to 2 notifications add() | any product update |
+| syncFacilityDetailsOnWrite | v2 | Firestore updated facilities/{f} | us-central1 | facility; users array-contains f | users.facilities (batches of 400) | any facility update |
+| revokeAllSessions | **v1** | callable | us-central1 | none | Auth: revoke own tokens | any signed-in user, self only |
+| wipeFacilityData | **v1** | callable | us-central1 | platform_admins, users, facility | recursiveDelete of 20 subcollections | Platform Admin, or active admin who created the facility and is in it |
+| deleteFacility | **v1** | callable | us-central1 | platform_admins, facility, users array-contains | logo file, users (batch), recursiveDelete facility | Platform Admin |
+| deleteOwnFacility | **v1** | callable | us-central1 | facility, caller, assistants (limit 1), users | logo, users, recursiveDelete facility | creator who is still an active admin; no assistant left |
+| platformRemoveUser | **v1** | callable | us-central1 | platform_admins x2, users | users delete, Auth deleteUser | Platform Admin; target deactivated |
+| checkInviteCode | v2 | callable | africa-south1 | inviteAttempts, inviteCodes | inviteAttempts | anyone, signed out too (rate-limited) |
+| registerOwner | v2 | callable | africa-south1 | platform_config/settings, users | facilities, users (transaction) | signed in, no profile yet |
+| joinWithInvite | v2 | callable | africa-south1 | inviteAttempts, inviteCodes, users, facility | users, inviteCodes, notification | signed in, no profile; rate-limited |
+| joinFacilityWithInvite | v2 | callable | africa-south1 | same | users, inviteCodes, notification | assistant with no facility; rate-limited |
+| addFacility | v2 | callable | africa-south1 | platform_config, users | facilities, users (transaction) | active admin under the limit |
+| createInviteCode | v2 | callable | africa-south1 | users, platform_admins, facility, inviteCodes | inviteCodes create, older ones deleted | active admin of the facility, or Platform Admin |
+| reassignAssistant | v2 | callable | africa-south1 | users x2, facility | users, notifications delete | active admin sharing a facility with the assistant |
+| removeAssistantFromFacility | v2 | callable | africa-south1 | users x2 | users, notifications delete, Auth revoke | same |
+| setAssistantStatus | v2 | callable | africa-south1 | users x2 | users, notifications delete, Auth disable/enable | same |
+| platformSetUserStatus | v2 | callable | africa-south1 | platform_admins x2, users | users, Auth disable/enable | Platform Admin; target not a Platform Admin |
+| syncFacilityDetails | v2 | callable | africa-south1 | users, platform_admins, facility, users array-contains | users.facilities | active admin of the facility, or Platform Admin |
+
+`functions/scripts/check_consistency.js` is not exported or deployed. It is read-only (its test guard
+throws on any write) and reads every collection of every facility, or one facility with `--facility`.
+It is run by hand by the owner.
+
+## 2. Repeated delivery (idempotency)
+
+Firestore and Eventarc deliver an event **at least once**. A schedule can also run twice, or two
+runs can overlap.
+
+| Function | Lines | Mechanism | Run twice for one event | Verdict | Smallest fix |
+|---|---|---|---|---|---|
+| updateDailySalesSummary | 107-177 | `increment`, two separate `set`s, random event order | adds the figures twice | **unsafe** | batch: `create(processedEvents/<key>)` + both increments; key = document path + the event's `time` (see section 6 for why not `event.id`) |
+| updateDailyCollections | 195-223 | `increment` | counts the payment twice | **unsafe** | same marker; or `create` at `dailyCollections/{day}/payments/{paymentId}` and count those |
+| updateDailyServiceSummary | 242-301 | `increment` x2 | doubles | **unsafe** | marker batch |
+| updateDailyTransactionSummary | 318-367 | `increment` x2 | doubles | **unsafe** | marker batch |
+| notifyOnPaymentReceived | 1226-1267 | `.add()` random id | two notifications | **unsafe** | id `paymentReceived_<paymentId>` with `create()` |
+| notifyOnServiceRecorded | 1269-1293 | `.add()` | two | **unsafe** | id `serviceRecorded_<serviceId>` |
+| notifyOnNewClient | 1295-1318 | `.add()` | two | **unsafe** | id `newClient_<clientId>` |
+| notifyOnProductStatusChange | 1391-1442 | `.add()`, recomputes from before/after | two of each | **unsafe** | id `<type>_<productId>_<event time>` |
+| syncFacilityDetailsOnWrite | 1526-1535, membership.js:1020-1061 | reads the facility again and rewrites only the copies that differ | the second run finds nothing to change | **safe** | none |
+| archiveOldSales / archiveOldServices | 31-91, 379-434 | batch `set` copy + `delete` | the second run finds nothing; an overlapping run writes the same copy | **safe** (Low: a payment recorded between the read and the commit is overwritten by the copy, which has no transaction; only sales untouched for 180 days) | optional: transaction per document |
+| purgeOldTrash | 593-641 | deletes | deleting twice is a no-op | **safe** | none |
+| recordDailySnapshots | 664-728 | `set` at a fixed id per day | overwrites with the current values | **safe** | none |
+| checkSubscriptionExpiry | 752-838 | `set merge` at a fixed id; `createdAt` only when missing (read, not a transaction) | same text again | **safe** | none |
+| membership callables | membership.js | transactions; invite `usedAt`; `create()` for codes | a repeated join is refused (`already-exists` / used) | **safe** | none |
+
+Retry is off for every trigger, so today a failed event is **lost**: the summary simply stays
+wrong. Turn retry on only after the markers exist. The consistency script (E1-check) is the only
+thing that would notice.
+
+## 3. Cost
+
+Assumptions: 100 facilities with 100,000 records in each large collection. A read costs about
+US$0.06 per 100,000 in most regions; the africa-south1 price is **unknown** (check the Firestore
+pricing page).
+
+| Job | Per run | At 100 x 100,000 |
+|---|---|---|
+| recordDailySnapshots | all products + all debts, every facility, daily | up to **20 million reads/day** (about US$12/day, US$360/month) if both are 100,000; times out long before (finding 3) |
+| wipeFacilityData / deleteFacility / deleteOwnFacility | one delete per document; **plus one trigger call and 1 to 2 writes per sale, service and transaction deleted** | a 300,000-record facility = 300,000 deletes + about 300,000 trigger calls; does not finish in 60 s (finding 4) |
+| archiveOldSales + archiveOldServices | at most 10 x 300 reads per facility per collection | at most 600,000 reads/day in total; 300 wasted reads per stalled facility per day, for ever (finding 8) |
+| purgeOldTrash | 5 queries per facility, 300 each at most | at most 150,000 reads/day; usually 500 (one per empty query) |
+| checkSubscriptionExpiry | facilities + 1 get each | about 200 reads/day |
+| Each schedule | reads the whole `facilities` collection | 100 reads x 5 jobs; grows with facilities only |
+| Triggers | each sale: 1 summary call + 1 product-status call per item; each payment 2 calls; each client 1 | call cost only, 1 to 3 writes each; the markers add 1 write per call |
+
+The worst three:
+
+1. recordDailySnapshots: full scans.
+2. The delete and wipe cascade: deletes multiplied by trigger calls, and it never finishes.
+3. The archive stall: wasted reads, plus live collections that never shrink, which raises the app's
+   own read costs.
+
+Outside `functions/`, already tracked as BE1 in PAGING_AUDIT.md: the facility cards read every
+client and product; the clients stream stays open the whole session; Business Pulse makes 21 reads.
+
+## 4. Callables: security
+
+| Callable | Authenticated | Authorised | Input checks | Abuse protection | What an attacker with a valid login gets |
+|---|---|---|---|---|---|
+| revokeAllSessions | `context.auth` | self only | none needed | none | signs out only themselves |
+| wipeFacilityData | yes | Platform Admin, or active admin + member + `createdBy` (514-542) | facilityId is a string | no App Check, no server-side confirmation (the typed confirmation is in the app only), no log entry | nothing unless they ARE the owner. With a **stolen owner token**: an irreversible wipe in one call, with no audit record. Destructive, protected by a strong check, but with no second factor |
+| deleteFacility | yes | Platform Admin (889) | string | none | nothing |
+| deleteOwnFacility | yes | creator + active admin (1013-1028); no assistants | string | none; no log | nothing; with a stolen owner token, the facility is gone (finding 16) |
+| platformRemoveUser | yes | Platform Admin (1136) | string | none | nothing (finding 14 needs a Platform Admin) |
+| checkInviteCode | **none** (by design) | n/a | code normalised | 5 failures / 15 min by uid or IP hash | facility name and type for a valid code; about 1 in 10^7 per guess with 100 live codes (32^6 codes in all) |
+| registerOwner | yes | no profile yet | name, phone, types, detail, count limit | none | their own facilities and trial; with many accounts, unlimited trials (finding 7) |
+| joinWithInvite / joinFacilityWithInvite | yes | no profile / assistant with no facility | code, name, phone | rate limit | with a valid code, **pending membership, which already opens the data** (finding 1) |
+| addFacility | yes | active admin under the limit (transaction) | name, type | none | their own facilities |
+| createInviteCode | yes | active admin of the facility, or Platform Admin | id checked | none | codes for their own facility |
+| reassign / remove / setAssistantStatus | yes | active admin sharing a facility with the assistant | ids, action whitelist | none | acts only on assistants in their own facilities |
+| platformSetUserStatus | yes | Platform Admin | status whitelist | none | nothing |
+| syncFacilityDetails | yes | admin of the facility, or Platform Admin | id | none | rewrites only their own members' copies |
+
+No destructive callable lacks a strong identity check. The gaps are: no App Check, no replay
+protection, no server-side audit entry for a wipe or a delete, and no cap on instances.
+
+## 5. Rules
+
+Cross-facility access: every facility path goes through `isInFacility`. Platform-wide reads are
+these, and each is intended:
+
+- `public_announcements`, `app_config` and `platform_config`: anyone, signed out too. Whether
+  `platform_config` holds anything beyond `trialDays` and `maxFacilitiesPerAdmin` is **unknown**.
+- `promotions`: any signed-in user.
+- `facilities` (226-227): the creator keeps read access to a facility they are no longer in.
+
+There is no catch-all wildcard. The only `{path=**}` match is the `payment_submissions` collection
+group (542), readable by Platform Admins only. A path with no rule is refused (for example
+`inviteAttempts`).
+
+Within a facility:
+
+- Status is never checked (finding 1).
+- `isAdmin()` is the global role, so a Co-admin has full admin rights in their facility (intended).
+- Clients have no field rules (finding 9).
+- Sales, transactions and payments are created with few checks (finding 12).
+- Notifications ignore `audience` (finding 15).
+- Any member can push a counter's `value` up to any number, which skips receipt numbers (Low).
+- `activity_logs` delete: any admin of the facility, Co-admin included, so a Co-admin can remove
+  entries (intended for retention).
+
+Storage: every write is checked against membership (`isMemberOf`) or against the uid in the file
+name, with image types and size limits. Avatars, logos and product images can be read by anyone (on
+purpose). Storage rules read `users` through `firestore.get` on `(default)`.
+
+Rules tests (`firestore_rules_tests`):
+
+- **Covered:** inviteCodes, payments, users (create, read, update, delete), facilities, activity
+  log, stock floor, dailyReports with `private`, debts C4, sales C6, services C6, transactions C7,
+  products C12, counters C9, stockAdditions and stock_adjustments C10, payment_submissions C11,
+  inviteAttempts, notificationState, notifications (readAt, no delete), announcements; Storage, every
+  path.
+- **Not covered:**
+  - clients
+  - trash_* (0 mentions)
+  - archived_* and the five daily summary collections (write false, 0 mentions)
+  - dailySnapshots and dailyStockSnapshots
+  - `isSubscriptionLocked` blocking a new sale or service
+  - platform_admins, platform_config, promotions, app_config
+  - the `payment_submissions` collection-group read
+  - a pending or deactivated member's access (nothing to test until finding 1 is fixed)
+
+## 6. Region and generation plan for BE1b
+
+**Functions to move (19)**:
+
+- 5 schedules: archiveOldSales, archiveOldServices, purgeOldTrash, recordDailySnapshots,
+  checkSubscriptionExpiry.
+- 9 Firestore triggers: updateDailySalesSummary, updateDailyCollections, updateDailyServiceSummary,
+  updateDailyTransactionSummary, notifyOnPaymentReceived, notifyOnServiceRecorded, notifyOnNewClient,
+  notifyOnProductStatusChange, syncFacilityDetailsOnWrite.
+- 5 1st-gen callables, converted to 2nd-gen `onCall` (request.data / request.auth): revokeAllSessions,
+  wipeFacilityData, deleteFacility, deleteOwnFacility, platformRemoveUser.
+
+The 11 membership callables are already in africa-south1. Simplest: `setGlobalOptions({ region:
+"africa-south1" })`.
+
+**App changes** (lib/): the 5 callables are called through `FirebaseFunctions.instance`
+(us-central1):
+
+- manage_account_screen.dart:193 and :295
+- facility_screen.dart:1393 (injectable `widget.functions`)
+- facility_detail_screen.dart:250
+- user_detail_screen.dart:336
+
+Change these to `instanceFor(region: …)` with one shared constant (generalise
+`kMembershipFunctionsRegion`). `functions/test/endpoints.test.js:70-75` currently asserts these 5
+stay 1st gen in us-central1, so it must be inverted, and its region check extended to them.
+
+**The double-copy problem.** A function's identity includes its region, so the africa-south1 copy
+and the us-central1 copy can both exist. While both exist, every event runs twice. Deleting first
+leaves a gap in which events are lost. Making the handlers idempotent first removes both problems.
+The marker key must be the same for both copies. `event.id` may differ between two subscriptions
+(**unknown**), so key on the document path plus the event's `time` (the commit time of the change,
+the same for both).
+
+**Deploy order** (the owner runs every command; use `--only functions:<names>` so the CLI never
+proposes deleting anything else):
+
+1. **Indexes**, if BE1b adds one (for example the archive `paymentStatus` filter).
+2. **Phase A, same region.** Deploy the marker code to the existing us-central1 triggers (the code
+   pins `region: "us-central1"` for this one deploy). Old and new code never overlap without
+   markers.
+3. **Phase B, new region.** Deploy the africa-south1 copies (marker code, region africa-south1).
+   Both copies now run, and the markers make every event count once. Schedules run twice a day for
+   this period, which is safe (section 2).
+4. **Phase C.** Delete the us-central1 triggers and schedules:
+   `firebase functions:delete <names> --region us-central1`.
+5. **The app**: the region change for the 5 callables. The v1 copies in us-central1 stay until
+   installed builds (Android, iOS) have updated. The web updates on reload.
+6. **Phase D.** Delete the 5 v1 callables in us-central1.
+7. **Rules** last (findings 1, 9, 12, 15, if BE1b takes them).
+
+**Risks**:
+
+- Whether the CLI lets a 2nd-gen function take the name of a 1st-gen function that still exists in
+  another region is **unknown**. Settle it by a trial deploy to a non-production project.
+- The first 2nd-gen trigger deploy in a new region often fails while Eventarc permissions
+  propagate. Retry after a few minutes.
+- Whether Cloud Scheduler and Eventarc are offered in africa-south1 is **unknown**. Check the
+  Google Cloud locations pages before Phase B.
+- africa-south1 is a higher price tier for compute.
+- Running `--non-interactive` without `--force` aborts when the deploy would delete functions, and
+  `--force` deletes them. Use `--only` with explicit names.
+- Converting the v1 callables changes their error shape and the `context` field names. Tests must
+  cover the new adapters.
+
+## 7. App Check readiness (BE1c)
+
+**App** (no `firebase_app_check` in pubspec.yaml today):
+
+- Add the package and call `FirebaseAppCheck.instance.activate(...)` after `Firebase.initializeApp`
+  (main.dart:73).
+- The project is on `firebase_core ^2.30`. Whether a `firebase_app_check` release works with it, or
+  the FlutterFire packages need upgrading first, is **unknown**. A `flutter pub add` dry run would
+  settle it.
+
+**Functions**:
+
+- `onCall({ enforceAppCheck: true })` on each callable. For the membership callables, add the
+  option in `membershipCallable` (index.js:1490).
+- For the destructive ones, also `consumeAppCheckToken: true` (replay protection), with
+  limited-use tokens in the app.
+
+**Rules**: nothing to change. Firestore and Storage enforcement is a switch per service in the
+console; rules cannot see App Check. Roll out in this order: watch the console metrics (verified and
+unverified requests), then enforce callables, then Storage, then Firestore.
+
+**Platform by platform**, if enforcement were on:
+
+| Platform | Provider | Needed | If enforced |
+|---|---|---|---|
+| Web | reCAPTCHA v3 (or Enterprise) | register the site key in the console; a debug token for localhost | works once the key is set |
+| Android | Play Integrity | the app in Play, or its SHA-256 registered; a debug provider for development builds | sideloaded or debug APKs refused. How the APK is distributed: **unknown** |
+| iOS | App Attest (DeviceCheck fallback) | Apple team capability | works. Whether iOS ships at all: **unknown** |
+| Windows, Linux, macOS desktop | **none** in FlutterFire | n/a | every enforced service refuses them. Today `firebase_options.dart:27-41` **throws** for all three, so as the code stands a desktop build cannot start Firebase. Whether "Windows" in the owner's checks (UX1c) means Chrome on Windows or a desktop build is **unknown**; ask the owner. A debug token shipped in a desktop build would be a public bypass |
+
+Recommendation: enforce callables first, starting with `checkInviteCode`, `registerOwner` and the
+joins, where the abuse is anonymous or bulk. Keep Firestore and Storage enforcement off until the
+desktop question is answered.
+
+## 8. Unknowns, and what settles them
+
+| Unknown | How to settle it |
+|---|---|
+| What is actually deployed, and in which regions (the code says us-central1 for 19) | the owner runs `firebase functions:list` |
+| Whether the trigger event `id` is the same for two copies of one trigger | log both ids for one write during Phase B, or in the emulator |
+| Whether `rawRequest.ip` is the client address (finding 11) | log the hash from two networks |
+| Cloud Scheduler and Eventarc availability in africa-south1 | the Google Cloud locations pages |
+| Same function name, v1 in us-central1 and v2 in africa-south1, side by side | a trial deploy to a non-production project |
+| africa-south1 Firestore and Functions prices | the pricing pages |
+| Whether the app's summary date keys are local or UTC dates (finding 13) | read the callers of `SalesSummaryService._fmt` |
+| Whether the slowdown noted at rules:8-18 came from the status field | measure in the emulator: the same `get()` is cached within one evaluation |
+| Which collections the wipe should remove (finding 10) | the owner |
+| `firebase_app_check` compatibility with firebase_core 2.x | a `flutter pub add` dry run |
+| Desktop builds, Android distribution, whether iOS ships | the owner |
+| `platform_config` contents (readable by anyone) | the owner, or the console |
