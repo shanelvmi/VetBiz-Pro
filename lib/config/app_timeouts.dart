@@ -183,4 +183,13 @@ class AppTimeouts {
 
   /// Hover time before a tooltip shows (summary_card.dart trend pill).
   static const Duration tooltipDelay = Duration(milliseconds: 400);
+
+  /// BE1b-3: one call of a wipe or a facility delete (FacilityDeletionService).
+  /// The server works for about 40 s a call; this leaves room for the network
+  /// and a cold start, well under the function's own 300 s.
+  static const Duration facilityDeletionCall = Duration(seconds: 120);
+
+  /// BE1b-3: the pause before asking again when the server says another
+  /// call of the same job is still working (busy).
+  static const Duration facilityDeletionBusyRetry = Duration(seconds: 5);
 }

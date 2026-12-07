@@ -152,4 +152,9 @@ class AppLimits {
 
   /// PH7b R3: a report list on a phone shows this many rows, then See all.
   static const int reportPreviewRows = 5;
+
+  /// BE1b-3: the most calls one wipe or facility delete makes before it gives
+  /// up and reports a failure (a guard against an endless loop: at 400 records
+  /// a chunk and many chunks a call, a few hundred thousand records need tens).
+  static const int facilityDeletionMaxCalls = 1000;
 }
