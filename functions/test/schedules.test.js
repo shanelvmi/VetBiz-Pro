@@ -52,11 +52,10 @@ async function withSlowCommits(msPerCommit, fn) {
 const daysAgo = (n) => FakeTimestamp.fromDate(new Date(Date.now() - n * 24 * 3600 * 1000));
 const RUN = { scheduleTime: "2026-03-01T21:00:00.000Z" }; // 00:00 EAT on the 2nd
 const DAY = "2026-03-01";
-// Skipped until the change each one checks is in (BE1b-4 (5), (6)).
-const PENDING5 = { skip: "pending BE1b-4 (5)" };
+// Skipped until the change each one checks is in (BE1b-4 (6)).
 const PENDING6 = { skip: "pending BE1b-4 (6)" };
 
-describe("BE1b-4: where and when", PENDING5, () => {
+describe("BE1b-4: where and when", () => {
   const expected = {
     archiveOldSales: { schedule: "0 2 * * *", timeout: 300, memory: 512, retries: 2 },
     archiveOldServices: { schedule: "20 2 * * *", timeout: 300, memory: 512, retries: 2 },
@@ -79,7 +78,7 @@ describe("BE1b-4: where and when", PENDING5, () => {
   }
 });
 
-describe("BE1b-4: the sweeps' time budget", PENDING5, () => {
+describe("BE1b-4: the sweeps' time budget", () => {
   test("archiving: a big backlog over two runs, whole batches only, the next run starting where this one stopped", async () => {
     index.reset();
     for (const id of ["A", "B", "C"]) {

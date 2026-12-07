@@ -15,6 +15,78 @@ admin.initializeApp();
 const db = admin.firestore();
 
 // ---------------------------------------------------------------------------
+// WHERE AND WHEN THE NIGHTLY JOBS RUN (BE1b-4, BACKEND_AUDIT finding 6).
+// The database is in africa-south1, but Cloud Scheduler is not offered
+// there, and the deploy tool creates a schedule's Scheduler job in the
+// function's own region (it has no setting to put it elsewhere): a schedule
+// deployed to africa-south1 would have nothing to start it. So the five
+// schedules stay in us-central1, where they have always run. They are
+// nightly batch jobs nobody waits on: crossing regions makes them slower,
+// not wrong. The region is written out so the code says what is deployed,
+// and so a change of default can't move them (and leave a second copy
+// running) by accident.
+//
+// Each has a fixed time in East Africa time (the three sweeps used to be
+// "every 24 hours", UTC). A failed run of an archive job, purgeOldTrash or
+// checkSubscriptionExpiry is retried twice by Cloud Scheduler: each is safe
+// to run twice (BACKEND_AUDIT section 2). recordDailySnapshots has its own
+// re-run every 30 minutes instead.
+// ---------------------------------------------------------------------------
+const SCHEDULE_REGION = "us-central1";
+const EAT = "Africa/Dar_es_Salaam";
+const SCHEDULE_RETRIES = 2;
+// Their reads and writes cross regions: a longer timeout, and a time budget
+// inside it (sweepFacilities).
+const SWEEP_OPTIONS = { region: SCHEDULE_REGION, timeZone: EAT, timeoutSeconds: 300, memory: "512MiB", retryCount: SCHEDULE_RETRIES };
+
+// ---------------------------------------------------------------------------
+// TIME BUDGET of the sweeps (BE1b-4). A sweep looks at the clock only
+// between units of work (a batch committed, or a facility finished), never
+// inside one, and only once this run has done at least one, so every run
+// moves forward. Out of time, it notes the facility it was on in
+// _jobs/<job> (server-only: no rule matches _jobs), and the next run starts
+// there and then goes round to the ones before it: a large backlog is done
+// over several nights, and no facility waits behind it for ever. A run that
+// gets through every facility clears the note. A small project never comes
+// near the budget and gets exactly what it got before (plus one read of the
+// _jobs document).
+// ---------------------------------------------------------------------------
+const SWEEP_BUDGET_MS = 4 * 60 * 1000; // inside the 300 s timeout
+
+// [perFacility](facilityDoc, sweep) does one facility. It calls
+// sweep.progressed() after each batch it commits, and returns false if it
+// stopped partway because sweep.outOfTime() said so; anything else counts as
+// finished. Returns true when every facility was done.
+async function sweepFacilities(jobName, perFacility) {
+  const started = Date.now();
+  let units = 0;
+  const sweep = {
+    progressed: () => {
+      units++;
+    },
+    outOfTime: () => units > 0 && Date.now() - started >= SWEEP_BUDGET_MS,
+  };
+
+  const jobRef = db.collection("_jobs").doc(jobName);
+  const jobSnap = await jobRef.get();
+  const resumeAt = (jobSnap.exists && jobSnap.data().resumeAt) || null;
+  const all = (await db.collection("facilities").get()).docs;
+  const order = resumeAt ? [...all.filter((d) => d.id >= resumeAt), ...all.filter((d) => d.id < resumeAt)] : all;
+
+  for (const facilityDoc of order) {
+    const finished = !sweep.outOfTime() && (await perFacility(facilityDoc, sweep)) !== false;
+    if (!finished) {
+      await jobRef.set({ resumeAt: facilityDoc.id, stoppedAt: admin.firestore.FieldValue.serverTimestamp() });
+      console.log(`${jobName}: out of time; the next run starts at facility ${facilityDoc.id}`);
+      return false;
+    }
+    sweep.progressed();
+  }
+  if (resumeAt) await jobRef.set({ resumeAt: null, finishedAt: admin.firestore.FieldValue.serverTimestamp() });
+  return true;
+}
+
+// ---------------------------------------------------------------------------
 // Archiving: keeps the live `sales` subcollection small so day-to-day queries
 // (and their Firestore read costs) don't grow forever as years of history
 // pile up across facilities. Runs daily, moves *fully paid* sales that have
@@ -45,19 +117,19 @@ const MAX_BATCHES_PER_FACILITY_PER_RUN = 10; // bounds run time/cost per day
 // are still checked, and the next page always starts after the last record
 // read, so a record the check refuses can't hold the others up either.
 // Each facility on its own: one that fails is logged and the rest go on.
-async function archivePaidOldRecords(liveName, archiveName) {
+// BE1b-4: inside the sweep's time budget (sweepFacilities).
+async function archivePaidOldRecords(jobName, liveName, archiveName) {
   const cutoff = admin.firestore.Timestamp.fromDate(
     new Date(Date.now() - ARCHIVE_AFTER_DAYS * 24 * 60 * 60 * 1000)
   );
 
-  const facilitiesSnap = await db.collection("facilities").get();
-
-  for (const facilityDoc of facilitiesSnap.docs) {
+  return sweepFacilities(jobName, async (facilityDoc, sweep) => {
     const facilityId = facilityDoc.id;
     const facilityRef = db.collection("facilities").doc(facilityId);
     try {
       let after = null;
       for (let batchNum = 0; batchNum < MAX_BATCHES_PER_FACILITY_PER_RUN; batchNum++) {
+        if (sweep.outOfTime()) return false;
         let query = facilityRef
           .collection(liveName)
           .where("paymentStatus", "==", "Paid")
@@ -89,6 +161,7 @@ async function archivePaidOldRecords(liveName, archiveName) {
         if (archivedCount > 0) {
           await batch.commit();
         }
+        sweep.progressed();
 
         // If this batch wasn't full, there's nothing older left to check.
         if (oldSnap.size < ARCHIVE_BATCH_SIZE) break;
@@ -97,12 +170,13 @@ async function archivePaidOldRecords(liveName, archiveName) {
     } catch (error) {
       console.error(`Error archiving ${liveName} for facility ${facilityId}:`, error);
     }
-  }
+    return true;
+  });
 }
 
-exports.archiveOldSales = onSchedule("every 24 hours", async () => {
-  await archivePaidOldRecords("sales", "archived_sales");
-  console.log("Sales archive sweep complete.");
+exports.archiveOldSales = onSchedule({ schedule: "0 2 * * *", ...SWEEP_OPTIONS }, async () => {
+  const done = await archivePaidOldRecords("archiveOldSales", "sales", "archived_sales");
+  console.log(done ? "Sales archive sweep complete." : "Sales archive sweep: the rest is done by the next run.");
 });
 
 // ---------------------------------------------------------------------------
@@ -521,9 +595,9 @@ exports.updateDailyTransactionSummary = onDocumentWritten(
 // anything still owed stays in the live list regardless of age.
 // ---------------------------------------------------------------------------
 
-exports.archiveOldServices = onSchedule("every 24 hours", async () => {
-  await archivePaidOldRecords("services", "archived_services");
-  console.log("Services archive sweep complete.");
+exports.archiveOldServices = onSchedule({ schedule: "20 2 * * *", ...SWEEP_OPTIONS }, async () => {
+  const done = await archivePaidOldRecords("archiveOldServices", "services", "archived_services");
+  console.log(done ? "Services archive sweep complete." : "Services archive sweep: the rest is done by the next run.");
 });
 
 // ---------------------------------------------------------------------------
@@ -578,17 +652,17 @@ const TRASH_COLLECTIONS = ["trash_products", "trash_clients", "trash_services", 
 const MARKER_PURGE_BATCH = 400;
 const MAX_MARKER_PURGE_ROUNDS = 25; // up to 10,000 markers per facility per day
 
-exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
+// BE1b-4: at 02:40 EAT, inside the sweep's time budget (sweepFacilities).
+exports.purgeOldTrash = onSchedule({ schedule: "40 2 * * *", ...SWEEP_OPTIONS }, async () => {
   const cutoff = admin.firestore.Timestamp.fromDate(
     new Date(Date.now() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000)
   );
 
-  const facilitiesSnap = await db.collection("facilities").get();
-
-  for (const facilityDoc of facilitiesSnap.docs) {
+  const done = await sweepFacilities("purgeOldTrash", async (facilityDoc, sweep) => {
     const facilityId = facilityDoc.id;
 
     for (const trashCollection of TRASH_COLLECTIONS) {
+      if (sweep.outOfTime()) return false;
       try {
         const oldItemsSnap = await db
           .collection("facilities")
@@ -619,6 +693,7 @@ exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
         const batch = db.batch();
         oldItemsSnap.docs.forEach((doc) => batch.delete(doc.ref));
         await batch.commit();
+        sweep.progressed();
       } catch (error) {
         console.error(`Error purging ${trashCollection} for facility ${facilityId}:`, error);
       }
@@ -635,6 +710,7 @@ exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
         new Date(Date.now() - PROCESSED_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000)
       );
       for (let round = 0; round < MAX_MARKER_PURGE_ROUNDS; round++) {
+        if (sweep.outOfTime()) return false;
         const oldMarkers = await db
           .collection("facilities")
           .doc(facilityId)
@@ -646,14 +722,16 @@ exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
         const batch = db.batch();
         oldMarkers.docs.forEach((doc) => batch.delete(doc.ref));
         await batch.commit();
+        sweep.progressed();
         if (oldMarkers.size < MARKER_PURGE_BATCH) break;
       }
     } catch (error) {
       console.error(`Error purging ${PROCESSED_EVENTS} for facility ${facilityId}:`, error);
     }
-  }
+    return true;
+  });
 
-  console.log("Trash purge sweep complete.");
+  console.log(done ? "Trash purge sweep complete." : "Trash purge sweep: the rest is done by the next run.");
 });
 
 /**
@@ -780,7 +858,8 @@ async function snapshotFacility(facilityId, day) {
 }
 
 exports.recordDailySnapshots = onSchedule(
-  { schedule: "0,30 0-5 * * *", timeZone: "Africa/Dar_es_Salaam", timeoutSeconds: 540, memory: "512MiB" },
+  // No Scheduler retry: the next half-hourly run is the retry (BE1b-4).
+  { schedule: "0,30 0-5 * * *", timeZone: EAT, region: SCHEDULE_REGION, timeoutSeconds: 540, memory: "512MiB" },
   async (event) => {
   // WHICH DAY (BE1b-2). This runs at 00:00 EAT and records the balances as
   // the day that has just ENDED left them, so it is filed under that day:
@@ -856,7 +935,11 @@ const kGracePeriodDays = 3;
 const kAttentionThresholdDays = 7;
 
 exports.checkSubscriptionExpiry = onSchedule(
-  { schedule: "30 0 * * *", timeZone: "Africa/Dar_es_Salaam" },
+  // BE1b-4: region written out; a failed run retried twice (a fixed id, set
+  // with merge: safe to repeat). 300 s, not the default 60: every facility
+  // costs one or two round trips across regions (a delete even when there
+  // is nothing to say), which 60 s would not cover for a few hundred.
+  { schedule: "30 0 * * *", timeZone: EAT, region: SCHEDULE_REGION, timeoutSeconds: 300, retryCount: SCHEDULE_RETRIES },
   async () => {
   const facilitiesSnap = await db.collection("facilities").get();
 
