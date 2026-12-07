@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/auth_service.dart';
 import '../../services/facility_deletion_service.dart';
+import '../../services/membership_service.dart' show kMembershipFunctionsRegion;
 import '../../widgets/deletion_progress_dialog.dart';
 import '../../providers/facility_provider.dart';
 import '../../providers/sale_provider.dart';
@@ -192,7 +193,7 @@ class _ManageAccountScreenState extends State<ManageAccountScreen> {
     setState(() => _isLoggingOutAll = true);
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable('revokeAllSessions');
+      final callable = FirebaseFunctions.instanceFor(region: kMembershipFunctionsRegion).httpsCallable('revokeAllSessions');
       await callable.call();
 
       // "Log out everywhere" should include this device too - otherwise

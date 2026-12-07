@@ -82,7 +82,7 @@ test("platformRemoveUser and revokeAllSessions are 2nd-gen callables in the app'
   }
 });
 
-test("the app calls platformRemoveUser and revokeAllSessions in the region, from their screens", { skip: "pending BE1b-4 (3)" }, () => {
+test("the app calls platformRemoveUser and revokeAllSessions in the region, from their screens", () => {
   for (const [name, screen] of Object.entries(ACCOUNT_CALLABLES)) {
     const src = fs.readFileSync(path.join(LIB, "screens", ...screen.split("/")), "utf8");
     assert.ok(
@@ -92,7 +92,7 @@ test("the app calls platformRemoveUser and revokeAllSessions in the region, from
   }
 });
 
-test("no function is 1st gen, and the app never uses the default (us-central1) instance", { skip: "pending BE1b-4 (3)" }, () => {
+test("no function is 1st gen, and the app never uses the default (us-central1) instance", () => {
   const v1 = Object.entries(exported).filter(([, fn]) => fn.__endpoint && fn.__endpoint.platform !== "gcfv2").map(([n]) => n);
   assert.deepStrictEqual(v1, [], "1st-gen functions left in index.js");
   const offenders = dartFiles(LIB).filter((f) => /FirebaseFunctions\.instance\b(?!For)/.test(fs.readFileSync(f, "utf8")));

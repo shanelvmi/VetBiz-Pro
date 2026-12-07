@@ -333,7 +333,7 @@ class _UserDetailScreenState extends State<UserDetailScreen> {
                         dialogError = null;
                       });
                       try {
-                        final callable = FirebaseFunctions.instance.httpsCallable('platformRemoveUser');
+                        final callable = FirebaseFunctions.instanceFor(region: kMembershipFunctionsRegion).httpsCallable('platformRemoveUser');
                         await callable.call({'userId': widget.userId});
                         if (dialogContext.mounted) Navigator.pop(dialogContext);
                         if (!mounted) return;
