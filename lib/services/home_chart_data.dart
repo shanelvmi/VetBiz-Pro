@@ -4,6 +4,7 @@ import '../config/app_ranges.dart';
 import '../data/collections.dart';
 import '../data/home_chart_range.dart';
 import '../utils/app_clock.dart';
+import '../utils/summary_day_key.dart';
 
 /// HUB2: the days Home's charts draw, oldest first: the last entry is
 /// today. Sales by sale date (dailySummaries), service revenue by service
@@ -73,14 +74,12 @@ class HomeChartLoader {
 
   FirebaseFirestore get _db => _injected ?? FirebaseFirestore.instance;
 
-  static String _key(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<HomeChartDays> days(String facilityId, {DateTime? now, HomeChartRange range = HomeChartRange.week}) {
     final at = now ?? AppClock.now();
     final today = DateTime(at.year, at.month, at.day);
     final span = range.days;
-    final cacheKey = '$facilityId|${_key(today)}|$span';
+    final cacheKey = '$facilityId|${summaryDayKey(today)}|$span';
     final cached = _cache[cacheKey];
     if (cached != null) return cached;
     final future = _read(facilityId, today, span);
@@ -100,8 +99,8 @@ class HomeChartLoader {
           .collection(Collections.facilities)
           .doc(facilityId)
           .collection(collection)
-          .where(FieldPath.documentId, isGreaterThanOrEqualTo: _key(first))
-          .where(FieldPath.documentId, isLessThanOrEqualTo: _key(today))
+          .where(FieldPath.documentId, isGreaterThanOrEqualTo: summaryDayKey(first))
+          .where(FieldPath.documentId, isLessThanOrEqualTo: summaryDayKey(today))
           .get();
       final out = List<double>.filled(length, 0);
       for (final doc in snap.docs) {

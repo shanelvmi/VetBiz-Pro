@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'sales_summary_service.dart';
 import '../data/collections.dart';
+import '../utils/summary_day_key.dart';
 
 /// The set of period-aware ("Today"/"This Week"/etc.) figures the
 /// dashboard needs, all sourced from precomputed daily aggregates rather
@@ -69,8 +70,6 @@ class DashboardSummaryService {
       : _firestore = firestore ?? FirebaseFirestore.instance,
         _salesSummaryService = SalesSummaryService(firestore: firestore);
 
-  String _fmt(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<Map<String, double>> _getServiceRangeTotals({
     required String facilityId,
@@ -81,8 +80,8 @@ class DashboardSummaryService {
         .collection(Collections.facilities)
         .doc(facilityId)
         .collection(Collections.dailyServiceSummaries)
-        .where(FieldPath.documentId, isGreaterThanOrEqualTo: _fmt(start))
-        .where(FieldPath.documentId, isLessThanOrEqualTo: _fmt(end))
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: summaryDayKey(start))
+        .where(FieldPath.documentId, isLessThanOrEqualTo: summaryDayKey(end))
         .get();
 
     double totalAmount = 0.0;
@@ -125,8 +124,8 @@ class DashboardSummaryService {
         .collection(Collections.facilities)
         .doc(facilityId)
         .collection(Collections.dailyTransactionSummaries)
-        .where(FieldPath.documentId, isGreaterThanOrEqualTo: _fmt(start))
-        .where(FieldPath.documentId, isLessThanOrEqualTo: _fmt(end))
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: summaryDayKey(start))
+        .where(FieldPath.documentId, isLessThanOrEqualTo: summaryDayKey(end))
         .get();
 
     double totalExpense = 0.0;
@@ -161,8 +160,8 @@ class DashboardSummaryService {
     required DateTime start,
     required DateTime end,
   }) {
-    final startStr = _fmt(start);
-    final endStr = _fmt(end);
+    final startStr = summaryDayKey(start);
+    final endStr = summaryDayKey(end);
     final controller = StreamController<DashboardPeriodTotals>();
 
     Map<String, double> salesTotals = {};

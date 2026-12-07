@@ -109,6 +109,7 @@ export '../../widgets/shell/sidebar_item.dart' show DrawerHoverItem;
 import '../../l10n/l10n.dart';
 import '../../utils/facility_display.dart';
 import '../../utils/app_clock.dart';
+import '../../utils/summary_day_key.dart';
 
 /// A small pulsing dot - used on the notifications bell specifically for
 /// something genuinely new since it was last opened (a fresh urgent
@@ -959,9 +960,6 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       final collectedByDate = {for (final c in dailyCollections) c.date: c.totalCollected};
       final servicesByDate = {for (final s in dailyServices) s.date: s.totalAmount};
 
-      String fmt(DateTime d) =>
-          '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-
       // Every day in the range gets a point, 0 if nothing happened
       // that day - otherwise a quiet day would just be missing from
       // the chart entirely rather than showing as a dip to zero.
@@ -969,7 +967,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
       final collectionsByDay = <double>[];
       final servicesByDay = <double>[];
       for (int i = 0; i < days; i++) {
-        final day = fmt(start.add(Duration(days: i)));
+        final day = summaryDayKey(start.add(Duration(days: i)));
         salesByDay.add(salesByDate[day] ?? 0.0);
         collectionsByDay.add(collectedByDate[day] ?? 0.0);
         servicesByDay.add(servicesByDate[day] ?? 0.0);
@@ -1007,8 +1005,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     // against the balance on the same day-of-month last month, not
     // the 1st of last month).
     final (_, end) = _previousPeriodRangeForFilter(selectedFilter);
-    final dateKey =
-        '${end.year.toString().padLeft(4, '0')}-${end.month.toString().padLeft(2, '0')}-${end.day.toString().padLeft(2, '0')}';
+    final dateKey = summaryDayKey(end);
     final requestId = ++_previousSnapshotRequestId;
 
     FirebaseFirestore.instance

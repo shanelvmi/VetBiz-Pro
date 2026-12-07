@@ -9,14 +9,13 @@ import '../config/app_ranges.dart';
 import '../config/app_rules.dart';
 import '../config/payment_methods.dart';
 import '../utils/app_clock.dart';
+import '../utils/summary_day_key.dart';
 
 class DailyReportService {
   DailyReportService({FirebaseFirestore? firestore}) : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
 
-  String _dateKey(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   CollectionReference<Map<String, dynamic>> _reportsCollection(String facilityId) =>
       _firestore.collection(Collections.facilities).doc(facilityId).collection(Collections.dailyReports);
@@ -155,7 +154,7 @@ class DailyReportService {
   /// decide the Generate button's state: nothing yet (offer to
   /// generate), draft (resume filling it in), submitted (view it).
   Future<DailyReport?> getTodaysReport(String facilityId) async {
-    final doc = await _reportsCollection(facilityId).doc(_dateKey(AppClock.now())).get();
+    final doc = await _reportsCollection(facilityId).doc(summaryDayKey(AppClock.now())).get();
     if (!doc.exists) return null;
     return DailyReport.fromMap(doc.id, doc.data()!);
   }
@@ -180,7 +179,7 @@ class DailyReportService {
   }) async {
     final now = AppClock.now();
     final today = DateTime(now.year, now.month, now.day);
-    final dateKey = _dateKey(today);
+    final dateKey = summaryDayKey(today);
     final docRef = _reportsCollection(facilityId).doc(dateKey);
 
     final existing = await _labeled('dailyReports (existence check)', () => docRef.get());
@@ -259,9 +258,9 @@ class DailyReportService {
     ]);
     final docSnapshotsFuture = Future.wait([
       _labeled(
-          Collections.dailySnapshots, () => facilities.collection(Collections.dailySnapshots).doc(_dateKey(yesterday)).get()),
+          Collections.dailySnapshots, () => facilities.collection(Collections.dailySnapshots).doc(summaryDayKey(yesterday)).get()),
       _labeled(Collections.dailyStockSnapshots,
-          () => facilities.collection(Collections.dailyStockSnapshots).doc(_dateKey(today)).get()),
+          () => facilities.collection(Collections.dailyStockSnapshots).doc(summaryDayKey(today)).get()),
     ]);
     final queryResults = await querySnapshotsFuture;
     final docResults = await docSnapshotsFuture;

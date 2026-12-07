@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/collections.dart';
+import '../utils/summary_day_key.dart';
 
 /// One precomputed daily aggregate for a facility, written incrementally by
 /// the `updateDailySalesSummary` Cloud Function on every sale write.
@@ -100,8 +101,6 @@ class SalesSummaryService {
   /// Null [firestore]: the app's own. Tests pass an in-memory one (PH3).
   SalesSummaryService({FirebaseFirestore? firestore}) : _firestore = firestore ?? FirebaseFirestore.instance;
 
-  String _fmt(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   /// Fetch daily summaries for [facilityId] between [start] and [end]
   /// (inclusive), sorted by date ascending.
@@ -114,8 +113,8 @@ class SalesSummaryService {
         .collection(Collections.facilities)
         .doc(facilityId)
         .collection(Collections.dailySummaries)
-        .where(FieldPath.documentId, isGreaterThanOrEqualTo: _fmt(start))
-        .where(FieldPath.documentId, isLessThanOrEqualTo: _fmt(end))
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: summaryDayKey(start))
+        .where(FieldPath.documentId, isLessThanOrEqualTo: summaryDayKey(end))
         .get();
 
     final summaries = snapshot.docs
@@ -155,8 +154,8 @@ class SalesSummaryService {
         .collection(Collections.facilities)
         .doc(facilityId)
         .collection(Collections.dailyCollections)
-        .where(FieldPath.documentId, isGreaterThanOrEqualTo: _fmt(start))
-        .where(FieldPath.documentId, isLessThanOrEqualTo: _fmt(end))
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: summaryDayKey(start))
+        .where(FieldPath.documentId, isLessThanOrEqualTo: summaryDayKey(end))
         .get();
 
     final collections = snapshot.docs
@@ -191,8 +190,8 @@ class SalesSummaryService {
         .collection(Collections.facilities)
         .doc(facilityId)
         .collection(Collections.dailyServiceSummaries)
-        .where(FieldPath.documentId, isGreaterThanOrEqualTo: _fmt(start))
-        .where(FieldPath.documentId, isLessThanOrEqualTo: _fmt(end))
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: summaryDayKey(start))
+        .where(FieldPath.documentId, isLessThanOrEqualTo: summaryDayKey(end))
         .get();
 
     final summaries = snapshot.docs
@@ -216,8 +215,8 @@ class SalesSummaryService {
         .collection(Collections.facilities)
         .doc(facilityId)
         .collection(Collections.dailyTransactionSummaries)
-        .where(FieldPath.documentId, isGreaterThanOrEqualTo: _fmt(start))
-        .where(FieldPath.documentId, isLessThanOrEqualTo: _fmt(end))
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: summaryDayKey(start))
+        .where(FieldPath.documentId, isLessThanOrEqualTo: summaryDayKey(end))
         .get();
 
     return snapshot.docs.fold<double>(

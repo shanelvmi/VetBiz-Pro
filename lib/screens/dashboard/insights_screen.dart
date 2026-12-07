@@ -27,6 +27,7 @@ import '../../l10n/l10n.dart';
 import '../../widgets/app_sheet.dart';
 import '../../widgets/reveal/skeleton_box.dart';
 import '../../utils/app_clock.dart';
+import '../../utils/summary_day_key.dart';
 
 /// A simple insights view - a 14-day sales trend and your top 5
 /// products by revenue over the last 30 days. Deliberately kept to two
@@ -203,8 +204,6 @@ class _InsightsScreenState extends State<InsightsScreen> {
     }
   }
 
-  String _dateKey(DateTime d) =>
-      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<void> _loadBusinessPulse() async {
     final facilityId = Provider.of<FacilityProvider>(context, listen: false).selectedFacilityId;
@@ -238,7 +237,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
           .collection(Collections.facilities)
           .doc(facilityId)
           .collection(Collections.dailySnapshots)
-          .doc(_dateKey(yesterday))
+          .doc(summaryDayKey(yesterday))
           .get();
       final (results, yesterdaySnapshotDoc) = await (
         Future.wait([

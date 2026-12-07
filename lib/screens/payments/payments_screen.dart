@@ -38,6 +38,7 @@ import '../../widgets/phone_list/record_tile.dart';
 import '../../utils/app_clock.dart';
 import '../../ui/polish/app_status.dart';
 import '../../ui/polish/flat_stat_card.dart';
+import '../../utils/summary_day_key.dart';
 
 class _PaymentMetric {
   final double amount;
@@ -435,8 +436,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     // Same dailySnapshots record the dashboard reads for its own
     // "outstanding balance last period" trend - the equivalent point
     // one month ago, not just the 1st of last month.
-    final snapshotDateKey =
-        '${lastMonthEnd.year.toString().padLeft(4, '0')}-${lastMonthEnd.month.toString().padLeft(2, '0')}-${lastMonthEnd.day.toString().padLeft(2, '0')}';
+    final snapshotDateKey = summaryDayKey(lastMonthEnd);
 
     try {
       final results = await Future.wait([
