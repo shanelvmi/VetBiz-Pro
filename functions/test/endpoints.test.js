@@ -69,11 +69,34 @@ test("nothing in the app calls a membership function without the region", () => 
 
 // BE1b-3: wipe and the two deletes moved to 2nd gen in africa-south1, with
 // the same names (the us-central1 copies stay deployed until apps update).
-// The other two are untouched: still 1st gen in us-central1.
-test("the older functions not moved yet are untouched: still 1st gen in us-central1", () => {
-  for (const name of ["platformRemoveUser", "revokeAllSessions"]) {
-    assert.strictEqual(exported[name].__endpoint.platform, "gcfv1", `${name} changed generation`);
+// BE1b-4: the last two 1st-gen callables moved the same way, so no function
+// in index.js is 1st gen any more.
+const ACCOUNT_CALLABLES = { platformRemoveUser: "platform_admin/user_detail_screen.dart", revokeAllSessions: "settings/manage_account_screen.dart" };
+
+test("platformRemoveUser and revokeAllSessions are 2nd-gen callables in the app's region", () => {
+  for (const name of Object.keys(ACCOUNT_CALLABLES)) {
+    const endpoint = exported[name].__endpoint;
+    assert.strictEqual(endpoint.platform, "gcfv2", `${name} must be 2nd gen`);
+    assert.ok(endpoint.callableTrigger, `${name} must be a callable`);
+    assert.deepStrictEqual(endpoint.region, [appRegion], `${name} runs in ${JSON.stringify(endpoint.region)}, the app calls ${appRegion}`);
   }
+});
+
+test("the app calls platformRemoveUser and revokeAllSessions in the region, from their screens", { skip: "pending BE1b-4 (3)" }, () => {
+  for (const [name, screen] of Object.entries(ACCOUNT_CALLABLES)) {
+    const src = fs.readFileSync(path.join(LIB, "screens", ...screen.split("/")), "utf8");
+    assert.ok(
+      src.includes(`FirebaseFunctions.instanceFor(region: kMembershipFunctionsRegion).httpsCallable('${name}')`),
+      `${screen} must call ${name} through instanceFor(region: kMembershipFunctionsRegion)`
+    );
+  }
+});
+
+test("no function is 1st gen, and the app never uses the default (us-central1) instance", { skip: "pending BE1b-4 (3)" }, () => {
+  const v1 = Object.entries(exported).filter(([, fn]) => fn.__endpoint && fn.__endpoint.platform !== "gcfv2").map(([n]) => n);
+  assert.deepStrictEqual(v1, [], "1st-gen functions left in index.js");
+  const offenders = dartFiles(LIB).filter((f) => /FirebaseFunctions\.instance\b(?!For)/.test(fs.readFileSync(f, "utf8")));
+  assert.deepStrictEqual(offenders.map((f) => path.relative(LIB, f)), [], "these call us-central1 through FirebaseFunctions.instance");
 });
 
 const DELETION_CALLABLES = ["wipeFacilityData", "deleteFacility", "deleteOwnFacility"];

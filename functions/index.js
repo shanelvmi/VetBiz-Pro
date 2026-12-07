@@ -1,7 +1,13 @@
-const functions = require("firebase-functions/v1");
+// No 1st-gen (firebase-functions/v1) function is left in this file (BE1b-4).
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onDocumentWritten, onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
+
+// The callables run next to the database (africa-south1); see "WHERE THESE
+// RUN" at the membership functions below. Defined here, before the first
+// callable that uses it (BE1b-4).
+const MEMBERSHIP_REGION = "africa-south1";
 // The same "active admin" test the membership functions use (E4b2).
 const { isActiveAdmin } = require("./membership").helpers;
 
@@ -532,21 +538,25 @@ exports.archiveOldServices = onSchedule("every 24 hours", async () => {
  * re-authenticate. This is the standard Firebase Auth way to implement
  * "sign out everywhere" - there is no per-device session list to
  * selectively clear, so this is the correct real equivalent.
+ *
+ * BE1b-4: 2nd gen in africa-south1, same name, same check (it was 1st gen
+ * in us-central1; that copy stays deployed until installed apps update).
+ * The data sent is ignored: only the caller's own uid is ever revoked.
  */
-exports.revokeAllSessions = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError(
+exports.revokeAllSessions = onCall({ region: MEMBERSHIP_REGION }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError(
       "unauthenticated",
       "You must be signed in to do this."
     );
   }
 
   try {
-    await admin.auth().revokeRefreshTokens(context.auth.uid);
+    await admin.auth().revokeRefreshTokens(request.auth.uid);
     return { success: true };
   } catch (error) {
     console.error("revokeAllSessions error:", error);
-    throw new functions.https.HttpsError(
+    throw new HttpsError(
       "internal",
       "Could not revoke sessions."
     );
@@ -947,10 +957,15 @@ exports.checkSubscriptionExpiry = onSchedule(
  * account in one click without deactivating it first. A Platform
  * Admin's own account can never be removed this way, regardless of
  * status, for the same reason it can never be deactivated at all.
+ *
+ * BE1b-4: 2nd gen in africa-south1, same name, the same checks in the same
+ * order (functions/test/account_callables.test.js). The 1st-gen copy in
+ * us-central1 stays deployed until installed apps update.
  */
-exports.platformRemoveUser = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError(
+exports.platformRemoveUser = onCall({ region: MEMBERSHIP_REGION }, async (request) => {
+  const data = request.data;
+  if (!request.auth) {
+    throw new HttpsError(
       "unauthenticated",
       "You must be signed in to do this."
     );
@@ -958,19 +973,19 @@ exports.platformRemoveUser = functions.https.onCall(async (data, context) => {
 
   const targetUid = data && data.userId;
   if (!targetUid || typeof targetUid !== "string") {
-    throw new functions.https.HttpsError(
+    throw new HttpsError(
       "invalid-argument",
       "userId is required."
     );
   }
 
-  const callerUid = context.auth.uid;
+  const callerUid = request.auth.uid;
   const callerPlatformAdminDoc = await db
     .collection("platform_admins")
     .doc(callerUid)
     .get();
   if (!callerPlatformAdminDoc.exists) {
-    throw new functions.https.HttpsError(
+    throw new HttpsError(
       "permission-denied",
       "Only a Platform Admin can remove a user this way."
     );
@@ -996,7 +1011,7 @@ exports.platformRemoveUser = functions.https.onCall(async (data, context) => {
     .doc(targetUid)
     .get();
   if (targetIsPlatformAdmin.exists) {
-    throw new functions.https.HttpsError(
+    throw new HttpsError(
       "failed-precondition",
       "A Platform Admin's own account can't be removed this way."
     );
@@ -1005,7 +1020,7 @@ exports.platformRemoveUser = functions.https.onCall(async (data, context) => {
   const targetData = targetDoc.data();
   const targetStatus = (targetData.status || "active").toString();
   if (targetStatus !== "deactivated") {
-    throw new functions.https.HttpsError(
+    throw new HttpsError(
       "failed-precondition",
       "Deactivate this account first before removing it."
     );
@@ -1018,7 +1033,7 @@ exports.platformRemoveUser = functions.https.onCall(async (data, context) => {
       `platformRemoveUser: failed to delete Firestore doc for ${targetUid}:`,
       error
     );
-    throw new functions.https.HttpsError(
+    throw new HttpsError(
       "internal",
       `Could not remove this user's profile: ${error.message || error}`
     );
@@ -1297,7 +1312,7 @@ exports.notifyOnProductStatusChange = onDocumentUpdated(
 // choosing their own trial length.
 // ---------------------------------------------------------------------------
 const { randomInt } = require("crypto");
-const { onCall, HttpsError } = require("firebase-functions/v2/https");
+// onCall, HttpsError: required at the top of the file (BE1b-4).
 
 // WHERE THESE RUN. The database lives in africa-south1 (Johannesburg), and each
 // of these makes several sequential database round trips. Run from the
@@ -1314,7 +1329,7 @@ const { onCall, HttpsError } = require("firebase-functions/v2/https");
 // checkInviteCode runs before the person has an account. That is permission
 // to call the endpoint, not permission to DO anything: each function checks
 // who is asking (membership.js) and refuses what they aren't entitled to.
-const MEMBERSHIP_REGION = "africa-south1";
+// (MEMBERSHIP_REGION is defined at the top of the file.)
 const membership = require("./membership").create({
   db,
   // Deactivating an assistant disables their sign-in; removing one signs
