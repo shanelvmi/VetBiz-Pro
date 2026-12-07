@@ -19,7 +19,7 @@ const MEMBERSHIP_REGION = "africa-south1";
 // refused (unauthenticated) before any handler runs. Tokens are not consumed
 // (no replay protection): that needs limited-use tokens in the app.
 const APP_CHECK_ENFORCE = false;
-// Every callable's options start here (all 16, in this region).
+// Every callable's options start here (all 17, in this region).
 const CALLABLE_OPTIONS = { region: MEMBERSHIP_REGION, enforceAppCheck: APP_CHECK_ENFORCE, consumeAppCheckToken: false };
 // The same "active admin" test the membership functions use (E4b2).
 const { isActiveAdmin } = require("./membership").helpers;
@@ -243,7 +243,8 @@ function isTooOld(event, triggerName) {
 
 // Runs [plan] once per event. [plan](tx) may read with tx.get (it runs after
 // the marker read and before any write, as a transaction requires) and
-// returns the writes as [{ ref, data }], each applied as set(merge). No
+// returns the writes as [{ ref, data, replace? }], each applied as set(merge)
+// (set without merge when replace is true). No
 // writes: nothing to count, so no marker either.
 async function applyOncePerEvent(facilityId, event, triggerName, plan) {
   if (isTooOld(event, triggerName)) return;
@@ -265,7 +266,11 @@ async function applyOncePerEvent(facilityId, event, triggerName, plan) {
       eventTime: event.time || null,
       processedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
-    for (const { ref, data } of writes) tx.set(ref, data, { merge: true });
+    // [replace] (BE1c-2a, a counter built whole): set without merge.
+    for (const { ref, data, replace } of writes) {
+      if (replace) tx.set(ref, data);
+      else tx.set(ref, data, { merge: true });
+    }
   });
 }
 
@@ -597,6 +602,84 @@ exports.updateDailyTransactionSummary = onDocumentWritten(
     await applyOncePerEvent(facilityId, event, "updateDailyTransactionSummary", async () => writes);
   }
 );
+
+// ---------------------------------------------------------------------------
+// FACILITY COUNTERS (BE1c-2a): productStats and clientStats, see counters.js.
+// Counted once per event (the marker), skipped during a wipe or delete like
+// the summaries above, and built from the whole collection when the counter
+// has never been built (rebuiltAt missing).
+// ---------------------------------------------------------------------------
+const counters = require("./counters");
+
+const counterRef = (facilityId, kind) =>
+  db.collection("facilities").doc(facilityId).collection(counters.COUNTERS).doc(counters.KINDS[kind].statsId);
+
+// Every document of the collection, only the fields the count needs, read
+// in [tx] (so a change can't slip between the count and its write). Returns
+// the whole counter document, stamped with the commit time.
+async function countWhole(tx, facilityId, kind) {
+  const k = counters.KINDS[kind];
+  const snap = await tx.get(db.collection("facilities").doc(facilityId).collection(kind).select(...k.fields));
+  return { ...k.totals(snap.docs), rebuiltAt: admin.firestore.FieldValue.serverTimestamp() };
+}
+
+async function applyCounterEvent(kind, triggerName, event) {
+  const { facilityId } = event.params;
+  const before = event.data.before.exists ? event.data.before.data() : null;
+  const after = event.data.after.exists ? event.data.after.data() : null;
+  if (before && !after && (await skipsBecauseOfDeletion(facilityId, event, triggerName))) return;
+  const delta = counters.KINDS[kind].delta(before, after);
+  const ref = counterRef(facilityId, kind);
+
+  await applyOncePerEvent(facilityId, event, triggerName, async (tx) => {
+    const current = await tx.get(ref);
+    const rebuiltAt = current.exists ? current.data().rebuiltAt : null;
+    // Never built: count everything now (this change included). Not merged,
+    // so nothing left from before stays in it.
+    if (!rebuiltAt) return [{ ref, data: await countWhole(tx, facilityId, kind), replace: true }];
+    if (!delta || counters.countedByRebuild(event, rebuiltAt)) return [];
+    return [{ ref, data: counters.asIncrements(delta, admin.firestore.FieldValue.increment) }];
+  });
+}
+
+exports.updateProductCounters = onDocumentWritten(
+  { document: "facilities/{facilityId}/products/{productId}", ...RETRY },
+  (event) => applyCounterEvent("products", "updateProductCounters", event)
+);
+
+exports.updateClientCounters = onDocumentWritten(
+  { document: "facilities/{facilityId}/clients/{clientId}", ...RETRY },
+  (event) => applyCounterEvent("clients", "updateClientCounters", event)
+);
+
+// The owner's repair: both counters of one facility counted again from the
+// whole collections. Platform Admin only. Each counter in its own
+// transaction; the events before it are then skipped (rebuiltAt).
+exports.rebuildFacilityCounters = onCall(CALLABLE_OPTIONS, async (request) => {
+  const caller = signedIn(request);
+  const facilityId = facilityIdOf(request);
+  const platformAdminDoc = await db.collection("platform_admins").doc(caller.uid).get();
+  if (!platformAdminDoc.exists) {
+    throw new HttpsError("permission-denied", "Only a Platform Admin can rebuild the counters.");
+  }
+  const facility = await db.collection("facilities").doc(facilityId).get();
+  if (!facility.exists) throw new HttpsError("not-found", "This facility no longer exists.");
+  if (facility.data().deletionState) {
+    throw new HttpsError("failed-precondition", "This facility is being wiped or deleted.");
+  }
+  const result = {};
+  for (const kind of Object.keys(counters.KINDS)) {
+    result[kind] = await db.runTransaction(async (tx) => {
+      const whole = await countWhole(tx, facilityId, kind);
+      tx.set(counterRef(facilityId, kind), whole);
+      const counts = { ...whole };
+      delete counts.rebuiltAt;
+      return counts;
+    });
+  }
+  console.log(`rebuildFacilityCounters: facility ${facilityId} by ${caller.uid}`, result);
+  return result;
+});
 
 // ---------------------------------------------------------------------------
 // Archiving for Services: same pattern as archiveOldSales - keeps the live

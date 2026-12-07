@@ -32,7 +32,7 @@ const CALLABLES = [
   "checkInviteCode", "registerOwner", "joinWithInvite", "joinFacilityWithInvite", "addFacility",
   "createInviteCode", "reassignAssistant", "removeAssistantFromFacility", "setAssistantStatus",
   "platformSetUserStatus", "syncFacilityDetails", "revokeAllSessions", "platformRemoveUser",
-  "wipeFacilityData", "deleteFacility", "deleteOwnFacility",
+  "wipeFacilityData", "deleteFacility", "deleteOwnFacility", "rebuildFacilityCounters",
 ];
 
 const SHIPPED = "const APP_CHECK_ENFORCE = false;";
@@ -137,7 +137,7 @@ describe("App Check as shipped (monitor: enforcement off)", () => {
     assert.match(src, /const DELETION_OPTIONS = \{ \.\.\.CALLABLE_OPTIONS,/);
   });
 
-  test("these are all 16 callables", () => {
+  test("these are all 17 callables", () => {
     const callables = Object.keys(index.exported).filter((n) => index.exported[n].__endpoint && index.exported[n].__endpoint.callableTrigger);
     assert.deepEqual([...callables].sort(), [...CALLABLES].sort());
   });
