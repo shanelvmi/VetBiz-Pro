@@ -186,3 +186,236 @@ test.skip("collections: a second payment (another event) counts; a failed one le
   assert.strictEqual(doc(payDay).totalCollected, 3000);
   assert.strictEqual(doc(payDay).paymentCount, 2);
 });
+
+// ---------------------------------------------------------------------------
+// dailyServiceSummaries.
+
+const SERVICE = { totalAmount: 4000, totalServiceProfit: 1500, unrealizedServiceProfit: 500, serviceDate: ts("2026-03-01T23:00:00.000Z") };
+const svcParams = { facilityId: "F1", serviceId: "V1" };
+const svcDay = "facilities/F1/dailyServiceSummaries/2026-03-02";
+
+test.skip("services: once per event, by the East Africa day", async () => {
+  fresh();
+  const e = written("v1", svcParams, null, SERVICE);
+  await exported.updateDailyServiceSummary.run(e);
+  await exported.updateDailyServiceSummary.run(written("v1", svcParams, null, SERVICE, e.time));
+  assert.deepStrictEqual(doc(svcDay), {
+    totalAmount: 4000, totalServiceProfit: 1500, totalUnrealizedServiceProfit: 500, serviceCount: 1, facilityId: "F1", date: "2026-03-02",
+  });
+});
+
+test.skip("services: an update is a new event and counts; a failed one leaves no marker", async () => {
+  fresh();
+  await exported.updateDailyServiceSummary.run(written("v1", svcParams, null, SERVICE));
+  const paid = { ...SERVICE, unrealizedServiceProfit: 0 };
+  db.failWrites = (p) => p.includes("dailyServiceSummaries");
+  await assert.rejects(exported.updateDailyServiceSummary.run(written("v2", svcParams, SERVICE, paid)));
+  assert.deepStrictEqual(markers(), ["v1"]);
+  db.failWrites = null;
+  await exported.updateDailyServiceSummary.run(written("v2", svcParams, SERVICE, paid));
+  await exported.updateDailyServiceSummary.run(written("v2", svcParams, SERVICE, paid));
+  assert.strictEqual(doc(svcDay).totalUnrealizedServiceProfit, 0);
+  assert.strictEqual(doc(svcDay).serviceCount, 1);
+  assert.strictEqual(doc(svcDay).totalAmount, 4000);
+});
+
+test.skip("services: archived is left alone, a real delete reverses once", async () => {
+  fresh();
+  await exported.updateDailyServiceSummary.run(written("v1", svcParams, null, SERVICE));
+  db.seed("facilities/F1/archived_services", "V1", SERVICE);
+  await exported.updateDailyServiceSummary.run(written("v2", svcParams, SERVICE, null));
+  assert.strictEqual(doc(svcDay).serviceCount, 1);
+  db.docs.delete("facilities/F1/archived_services/V1");
+  await exported.updateDailyServiceSummary.run(written("v3", svcParams, SERVICE, null));
+  await exported.updateDailyServiceSummary.run(written("v3", svcParams, SERVICE, null));
+  assert.strictEqual(doc(svcDay).serviceCount, 0);
+});
+
+// ---------------------------------------------------------------------------
+// dailyTransactionSummaries.
+
+const EXPENSE = { type: "Expense", amount: 700, date: ts("2026-03-01T22:15:00.000Z") };
+const txParams = { facilityId: "F1", transactionId: "T1" };
+const txDay = "facilities/F1/dailyTransactionSummaries/2026-03-02";
+
+test.skip("transactions: once per event, by the East Africa day", async () => {
+  fresh();
+  const e = written("t1", txParams, null, EXPENSE);
+  await exported.updateDailyTransactionSummary.run(e);
+  await exported.updateDailyTransactionSummary.run(written("t1", txParams, null, EXPENSE, e.time));
+  assert.deepStrictEqual(doc(txDay), { totalExpense: 700, facilityId: "F1", date: "2026-03-02" });
+});
+
+test.skip("transactions: a type change moves the amount once; a failed one leaves no marker", async () => {
+  fresh();
+  await exported.updateDailyTransactionSummary.run(written("t1", txParams, null, EXPENSE));
+  const income = { ...EXPENSE, type: "Other Income" };
+  db.failWrites = (p) => p.includes("dailyTransactionSummaries");
+  await assert.rejects(exported.updateDailyTransactionSummary.run(written("t2", txParams, EXPENSE, income)));
+  assert.deepStrictEqual(markers(), ["t1"]);
+  db.failWrites = null;
+  await exported.updateDailyTransactionSummary.run(written("t2", txParams, EXPENSE, income));
+  await exported.updateDailyTransactionSummary.run(written("t2", txParams, EXPENSE, income));
+  assert.strictEqual(doc(txDay).totalExpense, 0);
+  assert.strictEqual(doc(txDay).totalOtherIncome, 700);
+});
+
+test.skip("transactions: a type that counts nowhere writes nothing, not even a marker", async () => {
+  fresh();
+  await exported.updateDailyTransactionSummary.run(written("t1", txParams, null, { ...EXPENSE, type: "Transfer" }));
+  assert.strictEqual(doc(txDay), undefined);
+  assert.deepStrictEqual(markers(), []);
+});
+
+// ---------------------------------------------------------------------------
+// Retry, and the end condition that stops a poison event looping.
+
+const SUMMARY_TRIGGERS = ["updateDailySalesSummary", "updateDailyCollections", "updateDailyServiceSummary", "updateDailyTransactionSummary"];
+const NOTIFY_TRIGGERS = ["notifyOnPaymentReceived", "notifyOnServiceRecorded", "notifyOnNewClient", "notifyOnProductStatusChange"];
+
+test.skip("retry is on for the four summary and four notification triggers", () => {
+  for (const name of [...SUMMARY_TRIGGERS, ...NOTIFY_TRIGGERS]) {
+    assert.strictEqual(exported[name].__endpoint.eventTrigger.retry, true, `${name}: retry`);
+  }
+  // Pinned anyway in BACKEND_AUDIT section 6: the deploy tool already puts these here.
+  assert.strictEqual(exported.syncFacilityDetailsOnWrite.__endpoint.eventTrigger.retry, false, "syncFacilityDetailsOnWrite is unchanged");
+});
+
+test.skip("an event older than the retry limit is dropped, not handled (a poison event stops)", async () => {
+  fresh();
+  const old = new Date(Date.now() - 7 * 3600 * 1000).toISOString();
+  await exported.updateDailySalesSummary.run(written("old", salesParams, null, SALE, old));
+  await exported.notifyOnNewClient.run(created("oldc", { facilityId: "F1", clientId: "C9" }, { name: "Asha" }, old));
+  assert.strictEqual(doc(saleDay), undefined);
+  assert.deepStrictEqual(markers(), []);
+  assert.deepStrictEqual(notifications(), []);
+});
+
+// ---------------------------------------------------------------------------
+// Notifications: one per event.
+
+const stripTime = (n) => {
+  const { createdAt, ...rest } = n;
+  assert.ok(createdAt, "createdAt is set");
+  return rest;
+};
+
+test.skip("payment notification: same content, one document for a repeated event", async () => {
+  fresh();
+  db.seed("facilities/F1/clients", "C1", { name: "Juma" });
+  const e = created("evP", payParams, PAYMENT);
+  await exported.notifyOnPaymentReceived.run(e);
+  await exported.notifyOnPaymentReceived.run(created("evP", payParams, PAYMENT, e.time));
+  const list = notifications();
+  assert.strictEqual(list.length, 1);
+  assert.deepStrictEqual(stripTime(list[0]), {
+    id: "paymentReceived_evP", type: "paymentReceived", title: "Payment Received", message: "From Juma · Tsh 2,500",
+    relatedEntityType: "payment", relatedEntityId: "P1",
+  });
+});
+
+test.skip("service notification: one per event", async () => {
+  fresh();
+  const s = { clientName: "Neema", name: "Vaccination" };
+  await exported.notifyOnServiceRecorded.run(created("evS", svcParams, s));
+  await exported.notifyOnServiceRecorded.run(created("evS", svcParams, s));
+  const list = notifications();
+  assert.strictEqual(list.length, 1);
+  assert.deepStrictEqual(stripTime(list[0]), {
+    id: "serviceRecorded_evS", type: "serviceRecorded", title: "Service Recorded", message: "Client: Neema · Vaccination",
+    relatedEntityType: "service", relatedEntityId: "V1",
+  });
+});
+
+test.skip("new-client notification: one per event; a second client is a second notification", async () => {
+  fresh();
+  const c = { name: "Asha", phone: "0712" };
+  await exported.notifyOnNewClient.run(created("evC", { facilityId: "F1", clientId: "C1" }, c));
+  await exported.notifyOnNewClient.run(created("evC", { facilityId: "F1", clientId: "C1" }, c));
+  await exported.notifyOnNewClient.run(created("evC2", { facilityId: "F1", clientId: "C2" }, { name: "Baraka" }));
+  const list = notifications().sort((a, b) => a.id.localeCompare(b.id));
+  assert.strictEqual(list.length, 2);
+  assert.deepStrictEqual(stripTime(list[0]), {
+    id: "newClient_evC", type: "newClient", title: "New Client Added", message: "Asha · 0712", relatedEntityType: "client", relatedEntityId: "C1",
+  });
+  assert.strictEqual(list[1].message, "Baraka");
+});
+
+test.skip("product notifications: status and restock, each once for a repeated event", async () => {
+  fresh();
+  const before = { name: "Dewormer", stockQty: 20, sellableQty: 10 };
+  const after = { name: "Dewormer", stockQty: 3, sellableQty: 1 }; // low stock, and the shelf needs 2 from the store
+  const params = { facilityId: "F1", productId: "PR1" };
+  const e = written("evR", params, before, after);
+  await exported.notifyOnProductStatusChange.run(e);
+  await exported.notifyOnProductStatusChange.run(written("evR", params, before, after, e.time));
+  const list = notifications().sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepStrictEqual(list.map((n) => n.id), ["lowStock_evR", "restockShelf_evR"]);
+  assert.deepStrictEqual(stripTime(list[0]), {
+    id: "lowStock_evR", type: "lowStock", title: "Low Stock", message: "Dewormer - Shelf: 1 · Store: 3", relatedEntityType: "product", relatedEntityId: "PR1",
+  });
+  assert.deepStrictEqual(stripTime(list[1]), {
+    id: "restockShelf_evR", type: "restockShelf", title: "Restock Shelf", message: "Dewormer - 1 on shelf · 3 in store", relatedEntityType: "product", relatedEntityId: "PR1",
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Old markers go with the daily trash purge.
+
+test.skip("purgeOldTrash removes markers older than the keep period and keeps recent ones", async () => {
+  fresh();
+  db.seed("facilities", "F1", { name: "Kliniki" });
+  const oldTime = new Date(Date.now() - 8 * 24 * 3600 * 1000);
+  db.seed("facilities/F1/_processedEvents", "old", { processedAt: FakeTimestamp.fromDate(oldTime) });
+  db.seed("facilities/F1/_processedEvents", "new", { processedAt: FakeTimestamp.fromDate(new Date()) });
+  await exported.purgeOldTrash.run({});
+  assert.deepStrictEqual(markers(), ["new"]);
+});
+
+// ---------------------------------------------------------------------------
+// recordDailySnapshots keeps its meaning: the snapshot taken at 00:00 EAT is
+// the balance at the END of the East Africa day that just ended, and is filed
+// under that day (which is what the UTC date gave by luck, and what the app's
+// "yesterday" reads expect).
+
+test.skip("recordDailySnapshots files the 00:00 EAT run under the day that just ended", async () => {
+  fresh();
+  db.seed("facilities", "F1", { name: "Kliniki" });
+  await exported.recordDailySnapshots.run({ scheduleTime: "2026-03-01T21:00:00.000Z" });
+  assert.ok(doc("facilities/F1/dailySnapshots/2026-03-01"), "filed under the day that ended");
+  assert.ok(doc("facilities/F1/dailyStockSnapshots/2026-03-01"));
+  assert.strictEqual(doc("facilities/F1/dailySnapshots/2026-03-02"), undefined);
+});
+
+test.skip("recordDailySnapshots, run late (02:30 EAT), still files under the day that ended", async () => {
+  fresh();
+  db.seed("facilities", "F1", { name: "Kliniki" });
+  await exported.recordDailySnapshots.run({ scheduleTime: "2026-03-01T23:30:00.000Z" });
+  assert.ok(doc("facilities/F1/dailySnapshots/2026-03-01"));
+});
+
+// ---------------------------------------------------------------------------
+// Whatever day it was filed under: proves the double count on its own, apart
+// from the change of day.
+const sumAll = (collection, field) =>
+  db.all(`facilities/F1/${collection}`).reduce((t, id) => t + (db.read(`facilities/F1/${collection}`, id)[field] || 0), 0);
+
+test.skip("each summary: a repeated event is not counted twice (any day)", async () => {
+  fresh();
+  const cases = [
+    ["updateDailySalesSummary", () => written("a", salesParams, null, SALE, "2026-03-02T05:00:00.000Z"), "dailySummaries", "saleCount"],
+    ["updateDailyCollections", () => created("b", payParams, PAYMENT, "2026-03-02T05:00:00.000Z"), "dailyCollections", "paymentCount"],
+    ["updateDailyServiceSummary", () => written("c", svcParams, null, SERVICE, "2026-03-02T05:00:00.000Z"), "dailyServiceSummaries", "serviceCount"],
+    ["updateDailyTransactionSummary", () => written("d", txParams, null, EXPENSE, "2026-03-02T05:00:00.000Z"), "dailyTransactionSummaries", "totalExpense"],
+  ];
+  // The age limit is measured from the event's time; these run now.
+  for (const [name, make, collection, field] of cases) {
+    const e = make();
+    e.time = now();
+    await exported[name].run(e);
+    const single = sumAll(collection, field);
+    assert.ok(single > 0, `${name}: counted once`);
+    await exported[name].run({ ...make(), time: e.time });
+    assert.strictEqual(sumAll(collection, field), single, `${name}: counted again on a repeat`);
+  }
+});
