@@ -1306,55 +1306,66 @@ describe("E4b (C2): sign-in follows active membership", () => {
 // Both are irreversible, so both need an ACTIVE admin (isActiveAdmin): a
 // deactivated admin still listed in the facility could wipe it before.
 // Wiping needs the facility's creator or a Platform Admin; a Co-admin can't.
+//
+// BE1b-3: the same cases, unchanged, against the 2nd-gen callables, which
+// take one request ({ data, auth }) instead of (data, context), and answer
+// { done, removed, failures } instead of { success: true }. A refusal must
+// leave the facility's records in place.
 // ======================================================================
+const v2 = (data, ctx) => ({ data, ...ctx });
+const seedSale = (db) => db.seed("facilities/F1/sales", "S1", { totalAmount: 100 });
+const saleLeft = (db) => db.read("facilities/F1/sales", "S1") !== undefined;
 
 const { loadIndexWithFakes } = require("./fake_admin");
 
 describe("E4b2 (W3): wipeFacilityData", () => {
   const index = loadIndexWithFakes(FakeAuth);
-  const wipe = (uid) => index.exported.wipeFacilityData.run({ facilityId: "F1" }, as(uid));
+  const wipe = (uid) => index.exported.wipeFacilityData.run(v2({ facilityId: "F1" }, as(uid)));
   const fresh = () => {
     index.reset();
     seedWorld(index.db);
+    seedSale(index.db);
     return index.db;
   };
 
   test("the creator, an active admin, wipes the facility's records", async () => {
-    fresh();
-    assert.deepEqual(await wipe("owner"), { success: true });
-    assert.ok(index.recursivelyDeleted.includes("facilities/F1/sales"));
+    const db = fresh();
+    const r = await wipe("owner");
+    assert.equal(r.done, true);
+    assert.deepEqual(r.failures, []);
+    assert.equal(saleLeft(db), false);
   });
 
   test("a Platform Admin may, without being a member", async () => {
-    fresh();
-    assert.deepEqual(await wipe("pa"), { success: true });
-    assert.ok(index.recursivelyDeleted.includes("facilities/F1/sales"));
+    const db = fresh();
+    assert.equal((await wipe("pa")).done, true);
+    assert.equal(saleLeft(db), false);
   });
 
   test("a deactivated admin is refused, even the creator", async () => {
     const db = fresh();
     db.seed("users", "owner", { role: "admin", status: "deactivated", facilityIds: ["F1"], facilities: [F1] });
     await rejects(wipe("owner"), "permission-denied");
-    assert.deepEqual(index.recursivelyDeleted, []);
+    assert.equal(saleLeft(db), true);
   });
 
   test("a Co-admin is refused: only the creator or a Platform Admin", async () => {
-    fresh();
+    const db = fresh();
     await rejects(wipe("coadmin"), "permission-denied");
-    assert.deepEqual(index.recursivelyDeleted, []);
+    assert.equal(saleLeft(db), true);
   });
 
   test("a non-member and an assistant are refused", async () => {
-    fresh();
+    const db = fresh();
     await rejects(wipe("outsider"), "permission-denied");
     await rejects(wipe("assistant"), "permission-denied");
-    assert.deepEqual(index.recursivelyDeleted, []);
+    assert.equal(saleLeft(db), true);
   });
 
   test("no sign-in, or no facility id, is refused", async () => {
     fresh();
-    await rejects(index.exported.wipeFacilityData.run({ facilityId: "F1" }, {}), "unauthenticated");
-    await rejects(index.exported.wipeFacilityData.run({}, as("owner")), "invalid-argument");
+    await rejects(index.exported.wipeFacilityData.run(v2({ facilityId: "F1" }, {})), "unauthenticated");
+    await rejects(index.exported.wipeFacilityData.run(v2({}, as("owner"))), "invalid-argument");
   });
 });
 

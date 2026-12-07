@@ -67,9 +67,24 @@ test("nothing in the app calls a membership function without the region", () => 
   assert.deepStrictEqual(offenders, [], "these would call the wrong region:\n  " + offenders.join("\n  "));
 });
 
-test("the older functions are untouched: still 1st gen in us-central1", () => {
-  for (const name of ["deleteFacility", "deleteOwnFacility", "platformRemoveUser", "wipeFacilityData", "revokeAllSessions"]) {
+// BE1b-3: wipe and the two deletes moved to 2nd gen in africa-south1, with
+// the same names (the us-central1 copies stay deployed until apps update).
+// The others are untouched: still 1st gen in us-central1.
+test("the older functions not moved yet are untouched: still 1st gen in us-central1", () => {
+  for (const name of ["deleteFacility", "deleteOwnFacility", "platformRemoveUser", "revokeAllSessions"]) {
     assert.strictEqual(exported[name].__endpoint.platform, "gcfv1", `${name} changed generation`);
+  }
+});
+
+const DELETION_CALLABLES = ["wipeFacilityData"];
+
+test("wipe and delete are 2nd-gen callables in the app's region, with a long timeout", () => {
+  for (const name of DELETION_CALLABLES) {
+    const endpoint = exported[name].__endpoint;
+    assert.strictEqual(endpoint.platform, "gcfv2", `${name} must be 2nd gen`);
+    assert.ok(endpoint.callableTrigger, `${name} must be a callable`);
+    assert.deepStrictEqual(endpoint.region, [appRegion], `${name} runs in ${JSON.stringify(endpoint.region)}, the app calls ${appRegion}`);
+    assert.ok(endpoint.timeoutSeconds >= 120, `${name}: timeout ${endpoint.timeoutSeconds}`);
   }
 });
 

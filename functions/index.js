@@ -596,118 +596,7 @@ exports.revokeAllSessions = functions.https.onCall(async (data, context) => {
   }
 });
 
-/**
- * Wipe All Business Data - permanently deletes every business record for
- * one facility (sales, products, clients, services, transactions, debts,
- * payments, trash, pending payment submissions, and all the
- * archived/daily-summary collections that go with them). Deliberately
- * does NOT touch the facility document itself (name, logo, settings) or
- * the `users` collection (login credentials), matching exactly what the
- * confirmation dialog promises.
- *
- * The subcollection list below was previously missing trash_products,
- * trash_clients, trash_services, trash_sales, and payment_submissions -
- * all real subcollections (confirmed against firestore.rules) that would
- * have silently survived a "wipe everything" action untouched. Fixed
- * here by adding them explicitly, since this function - unlike
- * deleteFacility below - deliberately keeps the facility document alive,
- * so it can't simply recursiveDelete the whole document the way
- * deleteFacility now does.
- *
- * Restricted to admins of that facility - this is irreversible, so it
- * should never be reachable by a regular staff account.
- */
-exports.wipeFacilityData = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError(
-      "unauthenticated",
-      "You must be signed in to do this."
-    );
-  }
-
-  const facilityId = data && data.facilityId;
-  if (!facilityId || typeof facilityId !== "string") {
-    throw new functions.https.HttpsError(
-      "invalid-argument",
-      "facilityId is required."
-    );
-  }
-
-  // Confirm the caller is an admin and actually belongs to this facility -
-  // mirrors the same check used in Firestore security rules, done here
-  // explicitly since this bypasses those rules entirely (Admin SDK).
-  //
-  // E4b2 (W3): the role alone let a DEACTIVATED admin still listed in the
-  // facility wipe it, and any Co-admin too. Now: an active admin
-  // (isActiveAdmin, shared with membership.js) who created this facility,
-  // or a Platform Admin.
-  const callerUid = context.auth.uid;
-  const platformAdminDoc = await db.collection("platform_admins").doc(callerUid).get();
-  if (!platformAdminDoc.exists) {
-    const userDoc = await db.collection("users").doc(callerUid).get();
-    const userData = userDoc.data();
-
-    if (!isActiveAdmin(userData)) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "Only an admin can wipe business data."
-      );
-    }
-
-    const facilityIds = userData.facilityIds || [];
-    if (!facilityIds.includes(facilityId)) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "You do not belong to this facility."
-      );
-    }
-
-    const facilityDoc = await db.collection("facilities").doc(facilityId).get();
-    if (!facilityDoc.exists || facilityDoc.data().createdBy !== callerUid) {
-      throw new functions.https.HttpsError(
-        "permission-denied",
-        "Only the admin who created this facility can wipe its data."
-      );
-    }
-  }
-
-  const facilityRef = db.collection("facilities").doc(facilityId);
-
-  const subcollections = [
-    "sales",
-    "archived_sales",
-    "products",
-    "clients",
-    "services",
-    "archived_services",
-    "transactions",
-    "debts",
-    "payments",
-    "dailySummaries",
-    "dailyCollections",
-    "dailyServiceSummaries",
-    "dailyTransactionSummaries",
-    "activity_logs",
-    "trash_products",
-    "trash_clients",
-    "trash_services",
-    "trash_sales",
-    "trash_transactions",
-    "payment_submissions",
-  ];
-
-  for (const sub of subcollections) {
-    try {
-      await db.recursiveDelete(facilityRef.collection(sub));
-    } catch (error) {
-      console.error(`Error wiping ${sub} for facility ${facilityId}:`, error);
-      // Continue wiping the rest even if one subcollection fails, rather
-      // than leaving everything else half-deleted.
-    }
-  }
-
-  return { success: true };
-});
+// wipeFacilityData: see "WIPE AND DELETE" further down (BE1b-3).
 
 // ---------------------------------------------------------------------------
 // Trash auto-purge: deleted Products, Clients, and Services get moved to
@@ -1716,3 +1605,96 @@ exports.syncFacilityDetailsOnWrite = onDocumentUpdated(
     await membership.propagateFacilityDetails(event.params.facilityId);
   }
 );
+
+// ---------------------------------------------------------------------------
+// WIPE AND DELETE (BE1b-3, BACKEND_AUDIT findings 4 and 10). Three callables,
+// now 2nd gen in africa-south1 next to the database, with the SAME names and
+// the SAME checks of who may call as the 1st-gen ones in us-central1 they
+// replace. (Those stay deployed until installed apps have updated; the owner
+// deletes them. A function is named by region and name, so both can exist.)
+//
+// Each call does at most about 40 seconds of work (facility_deletion.js) and
+// answers { done, removed, failures }; the app calls again until done:true.
+// Success is never claimed while something failed: a failure answers
+// done:false with the step that failed, the facility stays flagged, and the
+// next call resumes.
+// ---------------------------------------------------------------------------
+
+const facilityDeletion = require("./facility_deletion").create({
+  db,
+  // Looked up on use, not here: at load time (the deploy reads this file)
+  // there is no default bucket configured, and bucket() would throw.
+  bucket: {
+    file: (name) => admin.storage().bucket().file(name),
+    deleteFiles: (options) => admin.storage().bucket().deleteFiles(options),
+  },
+  FieldValue: admin.firestore.FieldValue,
+  Timestamp: admin.firestore.Timestamp,
+  HttpsError,
+});
+
+// Room for the slowest chunk after the 40-second budget, and memory for
+// 400-document chunks with their batches.
+const DELETION_OPTIONS = { region: MEMBERSHIP_REGION, timeoutSeconds: 300, memory: "512MiB" };
+
+function facilityIdOf(request) {
+  const facilityId = request.data && request.data.facilityId;
+  if (!facilityId || typeof facilityId !== "string") {
+    throw new HttpsError("invalid-argument", "facilityId is required.");
+  }
+  return facilityId;
+}
+
+function signedIn(request) {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "You must be signed in to do this.");
+  }
+  return { uid: request.auth.uid, email: (request.auth.token && request.auth.token.email) || null };
+}
+
+/**
+ * Wipe All Business Data - permanently deletes the business records of one
+ * facility. Deliberately does NOT touch the facility document itself (name,
+ * logo, settings), the `users` collection (the team and their sign-in), the
+ * subscription record (payment_submissions and the payment proofs), the
+ * facility's invite codes, or the activity log, which gets one line saying
+ * who wiped it (owner decisions, BE1b-3). The full list is WIPE_REMOVES in
+ * facility_deletion.js.
+ *
+ * Restricted to admins of that facility - this is irreversible, so it
+ * should never be reachable by a regular staff account.
+ */
+exports.wipeFacilityData = onCall(DELETION_OPTIONS, async (request) => {
+  const caller = signedIn(request);
+  const facilityId = facilityIdOf(request);
+
+  // Confirm the caller is an admin and actually belongs to this facility -
+  // mirrors the same check used in Firestore security rules, done here
+  // explicitly since this bypasses those rules entirely (Admin SDK).
+  //
+  // E4b2 (W3): the role alone let a DEACTIVATED admin still listed in the
+  // facility wipe it, and any Co-admin too. Now: an active admin
+  // (isActiveAdmin, shared with membership.js) who created this facility,
+  // or a Platform Admin. Checked again on every call of the job.
+  const platformAdminDoc = await db.collection("platform_admins").doc(caller.uid).get();
+  if (!platformAdminDoc.exists) {
+    const userDoc = await db.collection("users").doc(caller.uid).get();
+    const userData = userDoc.data();
+
+    if (!isActiveAdmin(userData)) {
+      throw new HttpsError("permission-denied", "Only an admin can wipe business data.");
+    }
+
+    const facilityIds = userData.facilityIds || [];
+    if (!facilityIds.includes(facilityId)) {
+      throw new HttpsError("permission-denied", "You do not belong to this facility.");
+    }
+
+    const facilityDoc = await db.collection("facilities").doc(facilityId).get();
+    if (!facilityDoc.exists || facilityDoc.data().createdBy !== caller.uid) {
+      throw new HttpsError("permission-denied", "Only the admin who created this facility can wipe its data.");
+    }
+  }
+
+  return facilityDeletion.wipe(facilityId, caller);
+});

@@ -29,7 +29,7 @@ const deleteEvent = (id, time) => ({
 });
 
 describe("BE1b-3: through index.js", () => {
-  test("wipeFacilityData: done in one call for a small facility; a late delete from inside it is not counted", { skip: "BE1b-3: the 2nd-gen callable comes in a later commit" }, async () => {
+  test("wipeFacilityData: done in one call for a small facility; a late delete from inside it is not counted", async () => {
     index.reset();
     seedFacility(index.db, { sales: 3 });
     const r = await call("wipeFacilityData", "owner");
