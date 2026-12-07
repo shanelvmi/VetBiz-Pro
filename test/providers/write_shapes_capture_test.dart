@@ -135,7 +135,9 @@ Future<void> _repay(FakeFirebaseFirestore fs, {required String debtId, required 
     'amount': amount, 'timestamp': FieldValue.serverTimestamp(), 'paidById': testUserId,
     'source': 'debt_repayment', 'paymentMethod': 'Cash',
   });
-  batch.update(facilityCollection(fs, Collections.clients).doc(debt['clientId'] as String), {'balance': FieldValue.increment(-amount)});
+  // BE1b-1: with the payment's id, as the screen writes it.
+  batch.update(facilityCollection(fs, Collections.clients).doc(debt['clientId'] as String),
+      {'balance': FieldValue.increment(-amount), 'lastPaymentId': paymentId});
   final remaining = (debt['amountOwed'] as num) - amount;
   remaining <= 0 ? batch.delete(debtRef) : batch.update(debtRef, {'amountOwed': remaining});
   if (debt['saleId'] != null) {

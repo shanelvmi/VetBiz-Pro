@@ -368,8 +368,13 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
         'paymentMethod': paymentMethod,
       });
 
+      // BE1b-1: the payment's id goes on the client, in the same batch. The
+      // rules lower a client's balance (and a debt) for a non-admin only
+      // with a payment created in this write, and this is how they find it
+      // (firestore.rules isBalanceDownOnlyByPayment).
       batch.update(clientRef, {
         'balance': FieldValue.increment(-amount),
+        'lastPaymentId': paymentRef.id,
       });
       if (oldestUnpaidDebtDateChanged) {
         batch.set(
