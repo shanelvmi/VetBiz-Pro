@@ -1,0 +1,26 @@
+{
+  "_comment": "BE1c-2a: what one product and one client add to the facility counters. Read by BOTH functions/test/counters.test.js (the server's productFacts / clientFacts, functions/counters.js) and test/be1c2a_counter_rules_test.dart (the app's own meaning: CounterRules, the same checks the Facilities and Clients screens made over every document). Low stock: stockQty <= min or sellableQty <= min, min = (lowStockThreshold ?? minStockLevel) truncated, else 5.",
+  "products": [
+    { "label": "plenty", "data": { "stockQty": 50, "sellableQty": 20 }, "sellable": 1, "lowStock": 0 },
+    { "label": "shelf empty", "data": { "stockQty": 50, "sellableQty": 0 }, "sellable": 0, "lowStock": 1 },
+    { "label": "at the default minimum (5)", "data": { "stockQty": 5, "sellableQty": 30 }, "sellable": 1, "lowStock": 1 },
+    { "label": "just above the default", "data": { "stockQty": 6, "sellableQty": 6 }, "sellable": 1, "lowStock": 0 },
+    { "label": "own threshold", "data": { "stockQty": 12, "sellableQty": 40, "lowStockThreshold": 12 }, "sellable": 1, "lowStock": 1 },
+    { "label": "threshold wins over minStockLevel", "data": { "stockQty": 8, "sellableQty": 40, "lowStockThreshold": 3, "minStockLevel": 10 }, "sellable": 1, "lowStock": 0 },
+    { "label": "legacy minStockLevel", "data": { "stockQty": 8, "sellableQty": 40, "minStockLevel": 10 }, "sellable": 1, "lowStock": 1 },
+    { "label": "fractional threshold truncated", "data": { "stockQty": 7.5, "sellableQty": 40, "lowStockThreshold": 7.9 }, "sellable": 1, "lowStock": 0 },
+    { "label": "fractional stock", "data": { "stockQty": 100, "sellableQty": 0.5 }, "sellable": 1, "lowStock": 1 },
+    { "label": "no quantities", "data": { "name": "New" }, "sellable": 0, "lowStock": 1 },
+    { "label": "zero threshold", "data": { "stockQty": 1, "sellableQty": 1, "lowStockThreshold": 0 }, "sellable": 1, "lowStock": 0 }
+  ],
+  "clients": [
+    { "label": "one type", "data": { "types": ["Farmer"] }, "types": { "Farmer": 1 } },
+    { "label": "two types", "data": { "types": ["Farmer", "Vet"] }, "types": { "Farmer": 1, "Vet": 1 } },
+    { "label": "empty list counts as Other", "data": { "types": [] }, "types": { "Other": 1 } },
+    { "label": "no types at all", "data": { "name": "A" }, "types": { "Other": 1 } },
+    { "label": "legacy single type", "data": { "type": "Wholesaler" }, "types": { "Wholesaler": 1 } },
+    { "label": "types wins over legacy type", "data": { "types": ["Retailer"], "type": "Farmer" }, "types": { "Retailer": 1 } },
+    { "label": "explicit Other", "data": { "types": ["Other"] }, "types": { "Other": 1 } },
+    { "label": "a type listed twice counts twice", "data": { "types": ["Vet", "Vet"] }, "types": { "Vet": 2 } }
+  ]
+}

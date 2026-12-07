@@ -56,8 +56,12 @@ class HttpsError extends Error {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-function resolveOne(out, key, value, now) {
-  if (value && value.__sentinel === "delete") {
+function resolveOne(out, key, value, now, deep = false) {
+  if (deep && isPlainMap(value)) {
+    // BE1c-2a: set() deep-merges a nested map (and resolves the sentinels
+    // inside it), as Firestore does; update() replaces it.
+    out[key] = resolve(isPlainMap(out[key]) ? out[key] : {}, value, now, false, true);
+  } else if (value && value.__sentinel === "delete") {
     delete out[key];
   } else if (value && value.__sentinel === "serverTimestamp") {
     out[key] = new FakeTimestamp(now());
@@ -74,7 +78,7 @@ function resolveOne(out, key, value, now) {
 
 // [dotted]: update() reads "a.b.c" as a path into nested maps (BE1b-3: the
 // deletion jobs count per collection that way); set() takes it as it is.
-function resolve(existing, patch, now, dotted = false) {
+function resolve(existing, patch, now, dotted = false, deep = false) {
   const out = clone(existing || {});
   for (const [key, value] of Object.entries(patch)) {
     if (dotted && key.includes(".")) {
@@ -86,10 +90,14 @@ function resolve(existing, patch, now, dotted = false) {
       }
       resolveOne(node, parts[parts.length - 1], value, now);
     } else {
-      resolveOne(out, key, value, now);
+      resolveOne(out, key, value, now, deep);
     }
   }
   return out;
+}
+
+function isPlainMap(v) {
+  return v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof FakeTimestamp) && !v.__sentinel;
 }
 
 class FakeDb {
@@ -230,6 +238,11 @@ class FakeCollection {
   limit(n) {
     return this._copy({ max: n });
   }
+  // BE1c-2a: a projection. The fake keeps every field (the code under test
+  // reads only the ones it asked for).
+  select() {
+    return this._copy({});
+  }
   // A document snapshot: continue after it, in the query's order.
   startAfter(snapshot) {
     return this._copy({ after: snapshot });
@@ -325,7 +338,7 @@ class FakeDocRef {
   _setSync(data, opts) {
     const prev = this.db.docs.get(this.path);
     const base = opts && opts.merge && prev ? prev.data : {};
-    this._write(resolve(base, data, this.db.clock));
+    this._write(resolve(base, data, this.db.clock, false, true));
   }
   _createSync(data) {
     if (this.db.docs.has(this.path)) {
