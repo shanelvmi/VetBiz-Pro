@@ -6,6 +6,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'dart:typed_data';
 import 'package:firebase_storage/firebase_storage.dart';
 
+import 'app_check_service.dart';
 import 'membership_service.dart';
 import 'profile_photo_service.dart';
 import '../l10n/l10n.dart';
@@ -48,7 +49,14 @@ class AuthService {
       return Firebase.app('SecondaryApp');
     } catch (_) {
       // Not created yet - the normal case on first use.
-      return Firebase.initializeApp(name: 'SecondaryApp', options: Firebase.app().options);
+      final app = await Firebase.initializeApp(name: 'SecondaryApp', options: Firebase.app().options);
+      // BE1c-1: App Check is per app, and registration (the account, the
+      // photo, registerOwner, joinWithInvite) runs on this one: without it,
+      // enforcement would refuse every new sign-up. Same providers as the
+      // default app; never throws, at most 3 s, so registration goes on
+      // without App Check if it can't start.
+      await AppCheckService.instance.start(appName: app.name);
+      return app;
     }
   }
 

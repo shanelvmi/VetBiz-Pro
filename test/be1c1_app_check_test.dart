@@ -23,8 +23,6 @@ import 'package:vetbiz_pro/services/app_check_service.dart';
 //     is created - otherwise enforcement would refuse every new sign-up;
 //   - the package is the version that matches the installed FlutterFire set.
 
-const _pending5 = 'pending BE1c-1 (5)';
-
 String _read(String path) => File(path).readAsStringSync();
 
 /// Records each activation; [answer] decides how it ends.
@@ -181,6 +179,6 @@ void main() {
       final created = method.substring(method.indexOf("Firebase.initializeApp(name: 'SecondaryApp'"));
       expect(created, contains(activation));
       expect(method.substring(0, method.indexOf('} catch')), isNot(contains('AppCheckService')));
-    }, skip: _pending5);
+    });
   });
 }
