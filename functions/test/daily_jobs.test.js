@@ -12,8 +12,8 @@ const assert = require("node:assert/strict");
 const { loadIndexWithFakes } = require("./fake_admin");
 const { FakeTimestamp } = require("./fake_firestore");
 
-// Skipped until the jobs change (next commit).
-const pendingJobs = { skip: "BE1b-3: the daily jobs change in the next commit" };
+// Skipped until the snapshot job changes (next commit).
+const pendingJobs = { skip: "BE1b-3: the snapshot job changes in the next commit" };
 
 class FakeAuth {}
 const index = loadIndexWithFakes(FakeAuth);
@@ -136,7 +136,7 @@ describe("BE1b-3: recordDailySnapshots", pendingJobs, () => {
 const old = FakeTimestamp.fromDate(new Date(Date.now() - 400 * 24 * 3600 * 1000));
 const older = (days) => FakeTimestamp.fromDate(new Date(Date.now() - (400 + days) * 24 * 3600 * 1000));
 
-describe("BE1b-3: archiving finds archivable records past the ones that owe money", pendingJobs, () => {
+describe("BE1b-3: archiving finds archivable records past the ones that owe money", () => {
   for (const [job, live, archive] of [
     ["archiveOldSales", "sales", "archived_sales"],
     ["archiveOldServices", "services", "archived_services"],

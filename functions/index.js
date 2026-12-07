@@ -28,7 +28,18 @@ const ARCHIVE_AFTER_DAYS = 180;
 const ARCHIVE_BATCH_SIZE = 300;
 const MAX_BATCHES_PER_FACILITY_PER_RUN = 10; // bounds run time/cost per day
 
-exports.archiveOldSales = onSchedule("every 24 hours", async () => {
+// FINDING 8 (BE1b-3). This took the 300 oldest records past the cutoff and
+// skipped the ones still owing money; when all 300 owed, nothing was
+// archived, the loop stopped, and the same 300 were read again every day
+// while the live collection kept growing. Now the query asks for archivable
+// records directly - paymentStatus 'Paid', which the app stores as
+// PaymentStatus.of(totalPaid, totalAmount) (firestore.rules checks it for
+// services) - oldest activity first. Composite index (paymentStatus,
+// updatedAt) on sales and on services: docs/BE1B3_INDEXES.md. The amounts
+// are still checked, and the next page always starts after the last record
+// read, so a record the check refuses can't hold the others up either.
+// Each facility on its own: one that fails is logged and the rest go on.
+async function archivePaidOldRecords(liveName, archiveName) {
   const cutoff = admin.firestore.Timestamp.fromDate(
     new Date(Date.now() - ARCHIVE_AFTER_DAYS * 24 * 60 * 60 * 1000)
   );
@@ -37,56 +48,54 @@ exports.archiveOldSales = onSchedule("every 24 hours", async () => {
 
   for (const facilityDoc of facilitiesSnap.docs) {
     const facilityId = facilityDoc.id;
-    const salesRef = db
-      .collection("facilities")
-      .doc(facilityId)
-      .collection("sales");
+    const facilityRef = db.collection("facilities").doc(facilityId);
+    try {
+      let after = null;
+      for (let batchNum = 0; batchNum < MAX_BATCHES_PER_FACILITY_PER_RUN; batchNum++) {
+        let query = facilityRef
+          .collection(liveName)
+          .where("paymentStatus", "==", "Paid")
+          .where("updatedAt", "<", cutoff)
+          .orderBy("updatedAt", "asc")
+          .limit(ARCHIVE_BATCH_SIZE);
+        if (after) query = query.startAfter(after);
+        const oldSnap = await query.get();
 
-    for (let batchNum = 0; batchNum < MAX_BATCHES_PER_FACILITY_PER_RUN; batchNum++) {
-      const oldSalesSnap = await salesRef
-        .where("updatedAt", "<", cutoff)
-        .orderBy("updatedAt", "asc")
-        .limit(ARCHIVE_BATCH_SIZE)
-        .get();
+        if (oldSnap.empty) break;
 
-      if (oldSalesSnap.empty) break;
+        const batch = db.batch();
+        let archivedCount = 0;
 
-      const batch = db.batch();
-      let archivedCount = 0;
+        oldSnap.docs.forEach((doc) => {
+          const record = doc.data();
+          const totalAmount = record.totalAmount || 0;
+          const totalPaid = record.totalPaid || 0;
 
-      oldSalesSnap.docs.forEach((doc) => {
-        const sale = doc.data();
-        const totalAmount = sale.totalAmount || 0;
-        const totalPaid = sale.totalPaid || 0;
+          // Leave records with an outstanding balance alone - they still
+          // need to show up in day-to-day debtor tracking regardless of age.
+          if (totalPaid < totalAmount) return;
 
-        // Leave sales with an outstanding balance alone - they still need
-        // to show up in day-to-day debtor tracking regardless of age.
-        if (totalPaid < totalAmount) return;
+          batch.set(facilityRef.collection(archiveName).doc(doc.id), record);
+          batch.delete(doc.ref);
+          archivedCount++;
+        });
 
-        const archiveRef = db
-          .collection("facilities")
-          .doc(facilityId)
-          .collection("archived_sales")
-          .doc(doc.id);
+        if (archivedCount > 0) {
+          await batch.commit();
+        }
 
-        batch.set(archiveRef, sale);
-        batch.delete(doc.ref);
-        archivedCount++;
-      });
-
-      if (archivedCount > 0) {
-        await batch.commit();
+        // If this batch wasn't full, there's nothing older left to check.
+        if (oldSnap.size < ARCHIVE_BATCH_SIZE) break;
+        after = oldSnap.docs[oldSnap.docs.length - 1];
       }
-
-      // If this batch wasn't full, there's nothing older left to check.
-      if (oldSalesSnap.size < ARCHIVE_BATCH_SIZE) break;
-
-      // If nothing in a full batch was eligible (all still owe money),
-      // don't keep re-fetching the exact same batch forever this run.
-      if (archivedCount === 0) break;
+    } catch (error) {
+      console.error(`Error archiving ${liveName} for facility ${facilityId}:`, error);
     }
   }
+}
 
+exports.archiveOldSales = onSchedule("every 24 hours", async () => {
+  await archivePaidOldRecords("sales", "archived_sales");
   console.log("Sales archive sweep complete.");
 });
 
@@ -507,59 +516,7 @@ exports.updateDailyTransactionSummary = onDocumentWritten(
 // ---------------------------------------------------------------------------
 
 exports.archiveOldServices = onSchedule("every 24 hours", async () => {
-  const cutoff = admin.firestore.Timestamp.fromDate(
-    new Date(Date.now() - ARCHIVE_AFTER_DAYS * 24 * 60 * 60 * 1000)
-  );
-
-  const facilitiesSnap = await db.collection("facilities").get();
-
-  for (const facilityDoc of facilitiesSnap.docs) {
-    const facilityId = facilityDoc.id;
-    const servicesRef = db
-      .collection("facilities")
-      .doc(facilityId)
-      .collection("services");
-
-    for (let batchNum = 0; batchNum < MAX_BATCHES_PER_FACILITY_PER_RUN; batchNum++) {
-      const oldServicesSnap = await servicesRef
-        .where("updatedAt", "<", cutoff)
-        .orderBy("updatedAt", "asc")
-        .limit(ARCHIVE_BATCH_SIZE)
-        .get();
-
-      if (oldServicesSnap.empty) break;
-
-      const batch = db.batch();
-      let archivedCount = 0;
-
-      oldServicesSnap.docs.forEach((doc) => {
-        const service = doc.data();
-        const totalAmount = service.totalAmount || 0;
-        const totalPaid = service.totalPaid || 0;
-
-        // Leave services with an outstanding balance alone.
-        if (totalPaid < totalAmount) return;
-
-        const archiveRef = db
-          .collection("facilities")
-          .doc(facilityId)
-          .collection("archived_services")
-          .doc(doc.id);
-
-        batch.set(archiveRef, service);
-        batch.delete(doc.ref);
-        archivedCount++;
-      });
-
-      if (archivedCount > 0) {
-        await batch.commit();
-      }
-
-      if (oldServicesSnap.size < ARCHIVE_BATCH_SIZE) break;
-      if (archivedCount === 0) break;
-    }
-  }
-
+  await archivePaidOldRecords("services", "archived_services");
   console.log("Services archive sweep complete.");
 });
 
