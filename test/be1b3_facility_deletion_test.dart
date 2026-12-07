@@ -1,11 +1,15 @@
 import 'dart:async';
 
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:vetbiz_pro/config/app_limits.dart';
 import 'package:vetbiz_pro/config/app_timeouts.dart';
 import 'package:vetbiz_pro/services/facility_deletion_service.dart';
+import 'package:vetbiz_pro/theme/app_palette.dart';
+import 'package:vetbiz_pro/theme/app_theme.dart';
+import 'package:vetbiz_pro/widgets/deletion_progress_dialog.dart';
 
 // BE1b-3: the app side of a wipe or a facility delete. The server does about
 // 40 s of work per call and answers {done, removed, failures}; the app keeps
@@ -139,6 +143,63 @@ void main() {
       final fns = _ScriptedFunctions(List.generate(AppLimits.facilityDeletionMaxCalls, (_) => answer(removed: {'sales': 1})));
       await expectLater(FacilityDeletionService(functions: fns).run(FacilityDeletionJob.wipe, 'F1'),
           throwsA(isA<FacilityDeletionFailed>().having((e) => e.code, 'code', 'too-many-calls')));
+    });
+  });
+
+  group('runWithDeletionProgress', () {
+    Future<BuildContext> pumpHost(WidgetTester tester) async {
+      late BuildContext ctx;
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.build(AppColorTheme.pasture, Brightness.light),
+        home: Scaffold(body: Builder(builder: (c) {
+          ctx = c;
+          return const SizedBox.shrink();
+        })),
+      ));
+      return ctx;
+    }
+
+    testWidgets('shows the running total while it works, and closes when done', (tester) async {
+      final ctx = await pumpHost(tester);
+      final step = StreamController<int>();
+      final done = Completer<int>();
+      final result = runWithDeletionProgress<int>(
+        ctx,
+        title: 'Wiping',
+        label: (n) => '$n removed',
+        note: 'Keep it open',
+        work: (onProgress) async {
+          step.stream.listen(onProgress);
+          return done.future;
+        },
+      );
+      await tester.pump();
+      expect(find.text('Wiping'), findsOneWidget);
+      expect(find.text('0 removed'), findsOneWidget);
+      expect(find.text('Keep it open'), findsOneWidget);
+      step.add(400);
+      await tester.pump();
+      expect(find.text('400 removed'), findsOneWidget);
+      // It can't be dismissed by tapping outside or Back.
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      expect(find.byType(DeletionProgressDialog), findsOneWidget);
+      done.complete(400);
+      expect(await result, 400);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(DeletionProgressDialog), findsNothing);
+      await step.close();
+    });
+
+    testWidgets('a failure closes it too, and is passed on', (tester) async {
+      final ctx = await pumpHost(tester);
+      final result = runWithDeletionProgress<int>(ctx,
+          title: 'Wiping', label: (n) => '$n removed', work: (_) async => throw const FacilityDeletionFailed(removed: 3, step: 'sales', code: '14'));
+      await expectLater(result, throwsA(isA<FacilityDeletionFailed>()));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(DeletionProgressDialog), findsNothing);
     });
   });
 }

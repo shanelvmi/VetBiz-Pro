@@ -88,6 +88,18 @@ test("wipe and delete are 2nd-gen callables in the app's region, with a long tim
   }
 });
 
+test("the app calls wipe and delete only through FacilityDeletionService, in the region", () => {
+  const service = fs.readFileSync(path.join(LIB, "services", "facility_deletion_service.dart"), "utf8");
+  assert.ok(/instanceFor\(region:\s*kMembershipFunctionsRegion\)/.test(service), "facility_deletion_service.dart must use kMembershipFunctionsRegion");
+  const offenders = [];
+  for (const file of dartFiles(LIB)) {
+    const src = fs.readFileSync(file, "utf8");
+    if (file.endsWith("facility_deletion_service.dart")) continue;
+    for (const name of DELETION_CALLABLES) if (src.includes(`httpsCallable('${name}')`)) offenders.push(`${path.relative(LIB, file)} -> ${name}`);
+  }
+  assert.deepStrictEqual(offenders, [], "call these through FacilityDeletionService:\n  " + offenders.join("\n  "));
+});
+
 // E4b2 (callables_review.md W1, W2): two leftovers from before the membership
 // functions, never called by the app. sendAssistantCredentials checked nothing
 // (anyone could make the project's Gmail send mail to any address);

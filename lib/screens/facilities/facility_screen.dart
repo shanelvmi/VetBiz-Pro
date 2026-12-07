@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../widgets/shell/page_header.dart';
 import '../../services/activity_log_retention.dart';
 import '../../services/membership_service.dart';
+import '../../services/facility_deletion_service.dart';
+import '../../widgets/deletion_progress_dialog.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
@@ -1266,7 +1268,7 @@ class _FacilityScreenState extends State<FacilityScreen> {
                     } catch (e) {
                       setSheetState(() {
                         isDeleting = false;
-                        errorMessage = L10n.current.facilities_deleteFailed(FriendlyError.messageFor(e));
+                        errorMessage = _deleteErrorText(e);
                       });
                     }
                   },
@@ -1358,7 +1360,7 @@ class _FacilityScreenState extends State<FacilityScreen> {
                       } catch (e) {
                         setDialogState(() {
                           isDeleting = false;
-                          errorMessage = L10n.current.facilities_deleteFailed(FriendlyError.messageFor(e));
+                          errorMessage = _deleteErrorText(e);
                         });
                       }
                     },
@@ -1387,11 +1389,26 @@ class _FacilityScreenState extends State<FacilityScreen> {
   /// happens client-side afterward: refreshing the list, and moving
   /// the user somewhere sensible if they just deleted the facility
   /// they were actively using.
+  /// What the delete dialog says when the delete didn't finish: a delete that
+  /// stopped partway says how far it got (trying again carries on, BE1b-3).
+  String _deleteErrorText(Object e) => e is FacilityDeletionFailed
+      ? L10n.current.deletion_stoppedPartway(e.removed)
+      : L10n.current.facilities_deleteFailed(FriendlyError.messageFor(e));
+
   Future<void> _deleteFacility(String facilityId, {required bool isOnlyFacility}) async {
     final wasActive = facilityId == activeFacilityId;
 
-    final callable = (widget.functions ?? FirebaseFunctions.instance).httpsCallable('deleteOwnFacility');
-    await callable.call({'facilityId': facilityId});
+    // BE1b-3: the server deletes in pieces (africa-south1); this calls it
+    // until it says done, showing the running total. Throws on any failure,
+    // so the success below is only ever shown for a finished delete.
+    await runWithDeletionProgress<int>(
+      context,
+      title: L10n.current.facilities_deleteTitle,
+      label: (n) => L10n.current.deletion_progress(n),
+      note: L10n.current.deletion_keepOpen,
+      work: (onProgress) =>
+          FacilityDeletionService(functions: widget.functions).run(FacilityDeletionJob.deleteOwn, facilityId, onProgress: onProgress),
+    );
 
     if (!mounted) return;
     AppFeedback.success(L10n.current.facilities_deleted);

@@ -74,9 +74,12 @@ class _Callable extends Fake implements HttpsCallable {
   @override
   Future<HttpsCallableResult<T>> call<T>([dynamic parameters]) async {
     owner.calls.add((name, parameters));
+    // BE1b-3: a delete runs until the server says done (FacilityDeletionService).
     final answer = name == 'addFacility'
         ? {'facilityId': Ph8bFunctions.newFacilityId, ...Map<String, dynamic>.from(parameters as Map)}
-        : <String, dynamic>{};
+        : name == 'deleteOwnFacility'
+            ? <String, dynamic>{'done': true, 'removed': <String, dynamic>{}, 'failures': <dynamic>[]}
+            : <String, dynamic>{};
     return _Result<T>(answer as T);
   }
 }

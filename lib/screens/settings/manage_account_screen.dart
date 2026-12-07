@@ -4,6 +4,8 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/auth_service.dart';
+import '../../services/facility_deletion_service.dart';
+import '../../widgets/deletion_progress_dialog.dart';
 import '../../providers/facility_provider.dart';
 import '../../providers/sale_provider.dart';
 import '../../providers/product_provider.dart';
@@ -292,8 +294,15 @@ class _ManageAccountScreenState extends State<ManageAccountScreen> {
         throw Exception('No facility selected.');
       }
 
-      final callable = FirebaseFunctions.instance.httpsCallable('wipeFacilityData');
-      await callable.call({'facilityId': facilityId});
+      // BE1b-3: the server wipes in pieces; this calls it until it says done,
+      // showing the running total. Success only on done with no failure.
+      await runWithDeletionProgress<int>(
+        context,
+        title: context.l10n.account_wipeAll,
+        label: (n) => L10n.current.deletion_progress(n),
+        note: context.l10n.deletion_keepOpen,
+        work: (onProgress) => FacilityDeletionService().run(FacilityDeletionJob.wipe, facilityId, onProgress: onProgress),
+      );
 
       if (!mounted) return;
 
@@ -306,16 +315,14 @@ class _ManageAccountScreenState extends State<ManageAccountScreen> {
       Provider.of<TransactionProvider>(context, listen: false).clear();
       Provider.of<DebtProvider>(context, listen: false).clear();
 
-      final userInfo = await ActivityLogger.getCurrentUserInfo();
-      await ActivityLogger.logActivity(
-        facilityId: facilityId,
-        userId: userInfo[Fields.userId]!,
-        userName: userInfo['userName'],
-        actionType: ActivityType.account.key,
-        description: 'Wiped all business data for this facility',
-      );
-
+      // The activity line ("Facility data wiped by ...") is written by the
+      // server when the wipe finishes (BE1b-3), not here.
       AppFeedback.success(L10n.current.account_wiped);
+    } on FacilityDeletionFailed catch (e, st) {
+      // Stopped partway: nothing is claimed as done, and starting the wipe
+      // again carries on where it stopped.
+      AppFeedback.error(L10n.current.account_wipeFailed,
+          detail: L10n.current.deletion_stoppedPartway(e.removed), error: e, stackTrace: st);
     } catch (e, st) {
       // FriendlyError shows a Functions error's own message, as before.
       AppFeedback.error(L10n.current.account_wipeFailed, error: e, stackTrace: st);

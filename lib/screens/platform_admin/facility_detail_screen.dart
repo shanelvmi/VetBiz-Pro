@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_functions/cloud_functions.dart';
+import '../../services/facility_deletion_service.dart';
+import '../../widgets/deletion_progress_dialog.dart';
 
 import '../../utils/subscription_status_utils.dart';
 import '../../constants/subscription_plans.dart';
@@ -247,11 +249,28 @@ class _FacilityDetailScreenState extends State<FacilityDetailScreen> {
     setState(() => _isDeleting = true);
 
     try {
-      final callable = FirebaseFunctions.instance.httpsCallable('deleteFacility');
-      await callable.call({'facilityId': widget.facilityId});
+      // BE1b-3: the server deletes in pieces (africa-south1); this calls it
+      // until it says done, showing the running total. The operator console
+      // stays English (spec 2.8).
+      await runWithDeletionProgress<int>(
+        context,
+        title: 'Deleting $facilityName',
+        label: (n) => n == 1 ? '1 record removed so far...' : '$n records removed so far...',
+        note: 'Keep this page open until it finishes. If it stops, delete again and it carries on where it stopped.',
+        work: (onProgress) => FacilityDeletionService().run(FacilityDeletionJob.deleteAny, widget.facilityId, onProgress: onProgress),
+      );
 
       AppFeedback.success('$facilityName has been deleted');
       if (context.mounted) Navigator.pop(context);
+    } on FacilityDeletionFailed catch (e, st) {
+      if (context.mounted) {
+        setState(() => _isDeleting = false);
+        AppFeedback.error("Couldn't delete the facility",
+            detail: 'Stopped partway: ${e.removed} records were removed (failed at ${e.step}, ${e.code}). '
+                'Delete again to carry on where it stopped.',
+            error: e,
+            stackTrace: st);
+      }
     } on FirebaseFunctionsException catch (e, st) {
       if (context.mounted) {
         setState(() => _isDeleting = false);
