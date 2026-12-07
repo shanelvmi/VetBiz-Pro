@@ -17,16 +17,18 @@ database's own region (africa-south1). The `__endpoint` read in section 1 only s
 so it can't show that. The 5 schedules and the 5 `functions.https.onCall` (1st gen) callables also
 name none, and they go to the default, us-central1. Findings 6 and section 6 are corrected below.
 Findings 1 and 9 are fixed in BE1b-1, and platform_config is narrowed (section 5).
+Findings 2, 5 and 13 are fixed in BE1b-2 (deploy pending; section 2 updated). Line numbers in the
+table are still those of `336756d`.
 
 ## 0. Findings (most severe first)
 
 | # | Sev | Where | What | Recommended fix | Part |
 |---|-----|-------|------|-----------------|------|
 | 1 | High **FIXED BE1b-1** (rules: `isInFacility` and storage `isMemberOf` require `status` active, missing = active; deploy pending) | firestore.rules:22-24, membership.js:539-547 | A **pending** (not yet approved) assistant is in `facilityIds` from the moment they join, and the rules never look at `status`. Before any approval they can read and write every sale, client, debt and payment of the facility straight from the database; approval only gates the app's screens. Same for a deactivated person until their token expires (C2 covers that part). | Facility-data rules require `status == 'active'` (read from the same `users` document `isInFacility` already fetches, so no extra document read; whether that was the cause of the slowdown noted at rules:8-18 is unknown). Rules tests for a pending assistant. | BE1b (rules) |
-| 2 | High | index.js:107-177, 195-223, 242-301, 318-367 | The four aggregate triggers add with `FieldValue.increment` and no record of which event they handled. Firestore triggers are delivered at least once, so a repeat doubles the figures. Each one also makes two separate writes (147 and 162), so a crash between them leaves half a change, and retry is off (`retry=false`), so a failed event is lost for good. | One batch per event: `create` a marker document keyed on the event, plus the increments. A repeat fails the `create` and changes nothing. TTL on the markers. Needed **before** the region move (section 6). | BE1b |
+| 2 | High **FIXED BE1b-2** (each of the four runs in one transaction that reads a marker `facilities/{f}/_processedEvents/{event.id}` and creates it with the increments; a repeat changes nothing, a failed run commits nothing; retry on with a 6 h end condition; markers removed after 7 days by purgeOldTrash, no TTL, index or rule; deploy pending) | index.js:107-177, 195-223, 242-301, 318-367 | The four aggregate triggers add with `FieldValue.increment` and no record of which event they handled. Firestore triggers are delivered at least once, so a repeat doubles the figures. Each one also makes two separate writes (147 and 162), so a crash between them leaves half a change, and retry is off (`retry=false`), so a failed event is lost for good. | One batch per event: `create` a marker document keyed on the event, plus the increments. A repeat fails the `create` and changes nothing. TTL on the markers. Needed **before** the region move (section 6). | BE1b |
 | 3 | High | index.js:664-728 | `recordDailySnapshots` reads **every** product and **every** debt of **every** facility, one facility after another, in one run with the default 60 s timeout. With large facilities it times out partway and the facilities after that point get no snapshot that day. `dailyStockSnapshots` holds one map entry per product in one document, which passes the 1 MiB document limit at roughly 30,000 to 40,000 products. | Fan out one task per facility (task queue), or keep running totals (stock value, outstanding debt) updated by triggers and use `count()`/`sum()` aggregations. Set `timeoutSeconds` and `memory`. Split the stock map once it is large. | BE1b |
 | 4 | High | index.js:490-580, 870-1104 | `wipeFacilityData`, `deleteFacility` and `deleteOwnFacility` run `recursiveDelete` inside a 1st-gen callable with the default 60 s timeout, so a large facility is left half-deleted. Every sale, service and transaction deleted also fires the summary triggers, which write negative increments into `dailySummaries` and the other summaries **after** they were wiped. This brings back summary documents under a wiped facility, or under a facility that no longer exists. | Triggers skip when the facility document is missing or carries a `wipeStartedAt` later than the event. Run the deletion as a resumable task with a longer timeout. Delete the summaries last. | BE1b |
-| 5 | Med | index.js:1226-1442 | The four notification triggers use `.add()` (a random id), so a repeated event, or two copies running during the region move, gives duplicate notifications. | Deterministic id (`paymentReceived_<paymentId>`, `serviceRecorded_<id>`, `newClient_<id>`, and for products the event key plus the type) written with `create()`, treating already-exists as done. | BE1b |
+| 5 | Med **FIXED BE1b-2** (id `<type>_<event.id>` written with `create()`, already-exists = done; content unchanged; retry on; deploy pending) | index.js:1226-1442 | The four notification triggers use `.add()` (a random id), so a repeated event, or two copies running during the region move, gives duplicate notifications. | Deterministic id (`paymentReceived_<paymentId>`, `serviceRecorded_<id>`, `newClient_<id>`, and for products the event key plus the type) written with `create()`, treating already-exists as done. | BE1b |
 | 6 | Med (corrected BE1b-1) | index.js:31, 379, 593, 664, 752 (schedules); 449, 490, 870, 986, 1119 (v1 callables) | 10 functions run in us-central1: the 5 schedules (2nd gen) and the 5 1st-gen callables. The database is in africa-south1, so every one of their reads and writes crosses continents. The 9 Firestore triggers are already in africa-south1 (see the note at the top). | Section 6. | BE1b |
 | 7 | Med | all 16 callables | No App Check and no `maxInstances` on any callable. Firebase Auth sign-up is open, so a script can create unlimited accounts, call `registerOwner` with each one (unlimited facilities and trials), and get 5 new invite-code guesses per new uid. | `enforceAppCheck` (BE1c); `maxInstances` per function (BE1b). | BE1c / BE1b |
 | 8 | Med | index.js:45-87, 393-430 | Archive stall: when the 300 oldest old sales (or services) all still owe money, `archivedCount === 0` stops the loop, so nothing newer is ever archived. The same 300 documents are read again every day and the live collections keep growing. | Continue from the last document (`startAfter`), or filter on `paymentStatus == 'Paid'` (needs an index). | BE1b |
@@ -34,7 +36,7 @@ Findings 1 and 9 are fixed in BE1b-1, and platform_config is narrowed (section 5
 | 10 | Med | index.js:449-580 | `wipeFacilityData` leaves `dailySnapshots`, `dailyStockSnapshots`, `dailyReports` (and `private/`), `notifications`, `notificationState`, `counters`, `stockAdditions` and `stock_adjustments`. It also returns `success: true` when a subcollection failed (572-576). The dialog says "All records of sales, products, clients, and transactions". Whether reports, stock logs and counters should go too is the owner's decision. | Owner decides the list; return the subcollections that failed. | BE1b |
 | 11 | Med | index.js:1494, membership.js:348-352 | A caller with no account is rate-limited by `rawRequest.ip`. Whether that is the real client address behind Google's front end is **unknown**. If it is a shared proxy address, one person who fails 5 times locks every signed-out invite check for 15 minutes. | Log the hash from two networks once to settle it. If the address is shared, use `x-forwarded-for` (first hop). | BE1b |
 | 12 | Low (open: not in BE1b-1) | firestore.rules:294, 274, 446-451 | Sales, transactions and payments are created with almost no field checks. The date can be any date (it lands in another day's summary), and the amounts and status are whatever the client sends. This stays inside the person's own facility. | Server-time or bounded dates; `paymentStatus` matching the amounts on create (as for services). | BE1b (rules) |
-| 13 | Low | index.js:104, 205, 239, 315, 667 | Day keys are UTC (`toISOString`). The app builds local-date keys (sales_summary_service.dart:104). A sale between 00:00 and 03:00 EAT is filed under the day before. The snapshot taken at 00:00 EAT is named for the UTC date, which is the day that just ended. | Key on EAT (+3 h, no DST), the same as `trialExpiry`. Whether the app passes local or UTC dates is **unknown**. | BE1b |
+| 13 | Low **FIXED BE1b-2** (one helper, functions/day_key.js `dayKeyEAT`, for every trigger; recordDailySnapshots files under the EAT day that just ended, the meaning the app reads. The app passes local dates, which are EAT on a device in Tanzania; its eight copies of the formatter are one, `lib/utils/summary_day_key.dart`; both sides tested on test/fixtures/day_key_cases.json. No migration (not live); deploy pending) | index.js:104, 205, 239, 315, 667 | Day keys are UTC (`toISOString`). The app builds local-date keys (sales_summary_service.dart:104). A sale between 00:00 and 03:00 EAT is filed under the day before. The snapshot taken at 00:00 EAT is named for the UTC date, which is the day that just ended. | Key on EAT (+3 h, no DST), the same as `trialExpiry`. Whether the app passes local or UTC dates is **unknown**. | BE1b |
 | 14 | Low | index.js:1147-1171 | `platformRemoveUser` deletes the Auth account of any uid that has no profile **before** checking whether that uid is a Platform Admin. A Platform Admin with no `users` document could lose their sign-in this way. | Do the target check first. | BE1b |
 | 15 | Low | firestore.rules:416-421 | Every member reads every notification. The `audience: "admins"` notices (for example a pending assistant's name) are hidden only in the app (`isVisibleTo`). Any member can also set `readAt` on them. | Rule: `audience != 'admins' \|\| isAdmin()` (the app's queries would need the same filter). | BE1b (rules) |
 | 16 | Low | index.js:1033-1045 | `deleteOwnFacility` is blocked only by `role == 'assistant'`. A Co-admin of the facility is removed with no warning. | Owner decides; if needed, block on Co-admins too. | BE1b |
@@ -48,7 +50,8 @@ anywhere, so every function runs with the defaults:
 
 - 1st gen: 60 s timeout, 256 MB, no instance cap.
 - 2nd gen: 60 s timeout, 256 MiB, concurrency 80, at most 100 instances.
-- Firestore triggers: `retry=false`. Schedules: no retry configured.
+- Firestore triggers: `retry=false`. Schedules: no retry configured. (BE1b-2: the four summary and
+  four notification triggers now have `retry: true`.)
 
 "Region should be" is africa-south1 for all 30.
 
@@ -96,14 +99,14 @@ runs can overlap.
 
 | Function | Lines | Mechanism | Run twice for one event | Verdict | Smallest fix |
 |---|---|---|---|---|---|
-| updateDailySalesSummary | 107-177 | `increment`, two separate `set`s, random event order | adds the figures twice | **unsafe** | batch: `create(processedEvents/<key>)` + both increments; key = document path + the event's `time` (see section 6 for why not `event.id`) |
-| updateDailyCollections | 195-223 | `increment` | counts the payment twice | **unsafe** | same marker; or `create` at `dailyCollections/{day}/payments/{paymentId}` and count those |
-| updateDailyServiceSummary | 242-301 | `increment` x2 | doubles | **unsafe** | marker batch |
-| updateDailyTransactionSummary | 318-367 | `increment` x2 | doubles | **unsafe** | marker batch |
-| notifyOnPaymentReceived | 1226-1267 | `.add()` random id | two notifications | **unsafe** | id `paymentReceived_<paymentId>` with `create()` |
-| notifyOnServiceRecorded | 1269-1293 | `.add()` | two | **unsafe** | id `serviceRecorded_<serviceId>` |
-| notifyOnNewClient | 1295-1318 | `.add()` | two | **unsafe** | id `newClient_<clientId>` |
-| notifyOnProductStatusChange | 1391-1442 | `.add()`, recomputes from before/after | two of each | **unsafe** | id `<type>_<productId>_<event time>` |
+| updateDailySalesSummary | 107-177 | `increment`, two separate `set`s, random event order | adds the figures twice | **unsafe**; **safe since BE1b-2** (marker transaction, one commit) | batch: `create(processedEvents/<key>)` + both increments; key = document path + the event's `time` (see section 6 for why not `event.id`) |
+| updateDailyCollections | 195-223 | `increment` | counts the payment twice | **unsafe**; **safe since BE1b-2** | same marker; or `create` at `dailyCollections/{day}/payments/{paymentId}` and count those |
+| updateDailyServiceSummary | 242-301 | `increment` x2 | doubles | **unsafe**; **safe since BE1b-2** | marker batch |
+| updateDailyTransactionSummary | 318-367 | `increment` x2 | doubles | **unsafe**; **safe since BE1b-2** | marker batch |
+| notifyOnPaymentReceived | 1226-1267 | `.add()` random id | two notifications | **unsafe**; **safe since BE1b-2** (id from event.id) | id `paymentReceived_<paymentId>` with `create()` |
+| notifyOnServiceRecorded | 1269-1293 | `.add()` | two | **unsafe**; **safe since BE1b-2** | id `serviceRecorded_<serviceId>` |
+| notifyOnNewClient | 1295-1318 | `.add()` | two | **unsafe**; **safe since BE1b-2** | id `newClient_<clientId>` |
+| notifyOnProductStatusChange | 1391-1442 | `.add()`, recomputes from before/after | two of each | **unsafe**; **safe since BE1b-2** (id `<type>_<event.id>`) | id `<type>_<productId>_<event time>` |
 | syncFacilityDetailsOnWrite | 1526-1535, membership.js:1020-1061 | reads the facility again and rewrites only the copies that differ | the second run finds nothing to change | **safe** | none |
 | archiveOldSales / archiveOldServices | 31-91, 379-434 | batch `set` copy + `delete` | the second run finds nothing; an overlapping run writes the same copy | **safe** (Low: a payment recorded between the read and the commit is overwritten by the copy, which has no transaction; only sales untouched for 180 days) | optional: transaction per document |
 | purgeOldTrash | 593-641 | deletes | deleting twice is a no-op | **safe** | none |
@@ -114,6 +117,19 @@ runs can overlap.
 Retry is off for every trigger, so today a failed event is **lost**: the summary simply stays
 wrong. Turn retry on only after the markers exist. The consistency script (E1-check) is the only
 thing that would notice.
+
+**BE1b-2.** The markers exist, so retry is on for the eight triggers above. The marker key is
+`event.id`: the docs never say in so many words that the id survives a redelivery, but Eventarc's
+retry page says to "use the event ID as the idempotency key", the Firebase retries page says to
+record "that a given event ID has already been processed", and by the CloudEvents spec the same
+source and id are the same event. (The earlier idea of document path plus event time is not
+needed: no trigger moves region, so no second copy of a trigger runs.) Retry lasts at most
+24 hours, every 10 to 600 seconds; an event older than 6 hours is logged
+(`dropped event <id> ... older than the retry limit`) and dropped, so a poison event stops after
+at most about 40 attempts. Cost: one marker read and one marker write per summary event, and one
+delete 7 days later. Still open (finding 4): wiping or deleting a facility fires the summary
+triggers for every deleted record, which now also write markers; under a deleted facility those
+are not purged (purgeOldTrash walks existing facilities). The finding 4 fix covers both.
 
 ## 3. Cost
 
