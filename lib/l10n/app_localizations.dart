@@ -12846,6 +12846,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{step}: to do'**
   String home_setupStepToDo(String step);
+
+  /// BE1b-3: progress dialog while a facility's data is wiped or the facility is deleted, in pieces; count is the records removed so far.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{Removing records...} =1{1 record removed so far...} other{{count} records removed so far...}}'**
+  String deletion_progress(int count);
+
+  /// BE1b-3: second line of the wipe / delete progress dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep the app open until this finishes. If it stops, start it again and it carries on where it stopped.'**
+  String get deletion_keepOpen;
+
+  /// BE1b-3: a wipe or delete stopped with a failure; nothing is reported as done. count is the records removed before it stopped.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Stopped partway: 1 record was removed. Try again to carry on where it stopped.} other{Stopped partway: {count} records were removed. Try again to carry on where it stopped.}}'**
+  String deletion_stoppedPartway(int count);
 }
 
 class _AppLocalizationsDelegate

@@ -7834,4 +7834,33 @@ class AppLocalizationsEn extends AppLocalizations {
   String home_setupStepToDo(String step) {
     return '$step: to do';
   }
+
+  @override
+  String deletion_progress(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count records removed so far...',
+      one: '1 record removed so far...',
+      zero: 'Removing records...',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get deletion_keepOpen =>
+      'Keep the app open until this finishes. If it stops, start it again and it carries on where it stopped.';
+
+  @override
+  String deletion_stoppedPartway(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Stopped partway: $count records were removed. Try again to carry on where it stopped.',
+      one:
+          'Stopped partway: 1 record was removed. Try again to carry on where it stopped.',
+    );
+    return '$_temp0';
+  }
 }

@@ -7877,4 +7877,33 @@ class AppLocalizationsSw extends AppLocalizations {
   String home_setupStepToDo(String step) {
     return '$step: bado';
   }
+
+  @override
+  String deletion_progress(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Rekodi $count zimefutwa hadi sasa...',
+      one: 'Rekodi 1 imefutwa hadi sasa...',
+      zero: 'Inafuta rekodi...',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get deletion_keepOpen =>
+      'Acha programu wazi hadi imalize. Ikisimama, ianzishe tena na itaendelea pale ilipoishia.';
+
+  @override
+  String deletion_stoppedPartway(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          'Imesimama katikati: rekodi $count zimefutwa. Jaribu tena ili kuendelea pale ilipoishia.',
+      one:
+          'Imesimama katikati: rekodi 1 imefutwa. Jaribu tena ili kuendelea pale ilipoishia.',
+    );
+    return '$_temp0';
+  }
 }
