@@ -10,10 +10,7 @@ const assert = require("node:assert/strict");
 const { FakeDb, FakeTimestamp, FieldValue, HttpsError } = require("./fake_firestore");
 const { F, fpath, count, seedFacility, fakeBucket, FILES, engine, OWNER, untilDone, deletion: load } = require("./deletion_fixture");
 
-// Skipped until the engine exists (BE1b-3 (3)).
-const pendingEngine = { skip: "BE1b-3: facility_deletion.js comes in the next commit" };
-
-describe("BE1b-3: wipe, in pieces", pendingEngine, () => {
+describe("BE1b-3: wipe, in pieces", () => {
   test("a facility larger than one chunk is wiped over several calls; counts are exact", async () => {
     const db = new FakeDb();
     seedFacility(db, { sales: 25 });
@@ -130,7 +127,7 @@ describe("BE1b-3: wipe, in pieces", pendingEngine, () => {
     assert.equal((await e.wipe(F, OWNER)).done, true);
   });
 
-  test("a wipe is refused while the facility is being deleted; a delete takes over a wipe", async () => {
+  test("a wipe is refused while the facility is being deleted; a delete takes over a wipe", { skip: "BE1b-3: remove() comes in the next commit" }, async () => {
     const db = new FakeDb();
     seedFacility(db, { sales: 30 });
     const e = engine(db, fakeBucket());
@@ -147,7 +144,7 @@ describe("BE1b-3: wipe, in pieces", pendingEngine, () => {
   });
 });
 
-describe("BE1b-3: delete, in pieces", pendingEngine, () => {
+describe("BE1b-3: delete, in pieces", { skip: "BE1b-3: remove() comes in the next commit" }, () => {
   test("delete removes everything of the facility, markers included, over several calls, and nothing else", async () => {
     const db = new FakeDb();
     seedFacility(db, { sales: 20 });
