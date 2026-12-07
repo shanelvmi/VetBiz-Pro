@@ -44,7 +44,7 @@ describe("BE1b-3: through index.js", () => {
     assert.equal(count(index.db, fpath("_processedEvents")), 0);
   });
 
-  test("deleteOwnFacility: done, and a repeat after it answers not-found", { skip: "BE1b-3: the 2nd-gen callable comes in a later commit" }, async () => {
+  test("deleteOwnFacility: done, and a repeat after it answers not-found", async () => {
     index.reset();
     seedFacility(index.db, { sales: 3 });
     index.db.docs.delete("users/helper");
@@ -56,7 +56,7 @@ describe("BE1b-3: through index.js", () => {
     await assert.rejects(call("deleteOwnFacility", "owner"), (e) => e.code === "not-found");
   });
 
-  test("deleteOwnFacility still refuses while an assistant is assigned", { skip: "BE1b-3: the 2nd-gen callable comes in a later commit" }, async () => {
+  test("deleteOwnFacility still refuses while an assistant is assigned", async () => {
     index.reset();
     seedFacility(index.db, { sales: 3 });
     await assert.rejects(call("deleteOwnFacility", "owner"), (e) => e.code === "failed-precondition");

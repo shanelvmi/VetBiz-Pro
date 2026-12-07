@@ -1371,20 +1371,22 @@ describe("E4b2 (W3): wipeFacilityData", () => {
 
 describe("E4b2 (W4): deleteOwnFacility", () => {
   const index = loadIndexWithFakes(FakeAuth);
-  const del = (uid) => index.exported.deleteOwnFacility.run({ facilityId: "F1" }, as(uid));
+  const del = (uid) => index.exported.deleteOwnFacility.run(v2({ facilityId: "F1" }, as(uid)));
   // No assistant left in F1, so only the caller's own checks decide.
   const fresh = () => {
     index.reset();
     seedWorld(index.db);
+    seedSale(index.db);
     index.db.docs.delete("users/assistant");
     return index.db;
   };
 
   test("the creator, an active admin, deletes it", async () => {
-    fresh();
+    const db = fresh();
     const r = await del("owner");
-    assert.equal(r.success, true);
+    assert.equal(r.done, true);
     assert.ok(index.recursivelyDeleted.includes("facilities/F1"));
+    assert.equal(db.read("facilities", "F1"), undefined);
   });
 
   test("a deactivated creator is refused", async () => {
@@ -1392,12 +1394,14 @@ describe("E4b2 (W4): deleteOwnFacility", () => {
     db.seed("users", "owner", { role: "admin", status: "deactivated", facilityIds: ["F1"], facilities: [F1] });
     await rejects(del("owner"), "permission-denied");
     assert.deepEqual(index.recursivelyDeleted, []);
+    assert.equal(saleLeft(db), true);
   });
 
   test("someone who is not the creator is refused, as before", async () => {
-    fresh();
+    const db = fresh();
     await rejects(del("coadmin"), "permission-denied");
     assert.deepEqual(index.recursivelyDeleted, []);
+    assert.equal(saleLeft(db), true);
   });
 });
 

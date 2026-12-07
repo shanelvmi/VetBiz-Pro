@@ -69,14 +69,14 @@ test("nothing in the app calls a membership function without the region", () => 
 
 // BE1b-3: wipe and the two deletes moved to 2nd gen in africa-south1, with
 // the same names (the us-central1 copies stay deployed until apps update).
-// The others are untouched: still 1st gen in us-central1.
+// The other two are untouched: still 1st gen in us-central1.
 test("the older functions not moved yet are untouched: still 1st gen in us-central1", () => {
-  for (const name of ["deleteOwnFacility", "platformRemoveUser", "revokeAllSessions"]) {
+  for (const name of ["platformRemoveUser", "revokeAllSessions"]) {
     assert.strictEqual(exported[name].__endpoint.platform, "gcfv1", `${name} changed generation`);
   }
 });
 
-const DELETION_CALLABLES = ["wipeFacilityData", "deleteFacility"];
+const DELETION_CALLABLES = ["wipeFacilityData", "deleteFacility", "deleteOwnFacility"];
 
 test("wipe and delete are 2nd-gen callables in the app's region, with a long timeout", () => {
   for (const name of DELETION_CALLABLES) {

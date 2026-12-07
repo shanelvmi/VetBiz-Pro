@@ -895,142 +895,7 @@ exports.checkSubscriptionExpiry = onSchedule(
   }
 });
 
-// deleteFacility: see "WIPE AND DELETE" further down (BE1b-3).
-
-/**
- * Delete Own Facility - a facility Admin deleting a facility they
- * themselves created, from the View Facilities screen. Distinct from
- * deleteFacility above (which is a Platform Admin action with no
- * assistant restriction) in two ways: restricted to the facility's own
- * creator rather than a Platform Admin, and blocks entirely if any
- * assistant is still assigned - removing someone's access out from under
- * them as a side effect of an unrelated delete isn't something a regular
- * facility Admin should be able to do silently, the way a Platform Admin
- * cleanup action reasonably can.
- *
- * Uses recursiveDelete on the whole facility document, same reasoning as
- * deleteFacility above - inherently complete, not dependent on a
- * manually maintained subcollection list ever falling out of date.
- */
-exports.deleteOwnFacility = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError(
-      "unauthenticated",
-      "You must be signed in to do this."
-    );
-  }
-
-  const facilityId = data && data.facilityId;
-  if (!facilityId || typeof facilityId !== "string") {
-    throw new functions.https.HttpsError(
-      "invalid-argument",
-      "facilityId is required."
-    );
-  }
-
-  const callerUid = context.auth.uid;
-  const facilityRef = db.collection("facilities").doc(facilityId);
-  const facilityDoc = await facilityRef.get();
-
-  if (!facilityDoc.exists) {
-    throw new functions.https.HttpsError("not-found", "Facility not found.");
-  }
-
-  // Only this facility's own creator can delete it this way - checked
-  // here server-side, not just assumed from whatever the client claims.
-  const facilityData = facilityDoc.data();
-  if (facilityData.createdBy !== callerUid) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Only this facility's admin can delete it."
-    );
-  }
-
-  // E4b2 (W4): and still an active admin - a creator who was later
-  // deactivated or demoted could delete everything in it before.
-  const callerDoc = await db.collection("users").doc(callerUid).get();
-  if (!isActiveAdmin(callerDoc.data())) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Only an active admin can delete a facility."
-    );
-  }
-
-  // Re-checked here too, not just in the client's UI - a client-side
-  // check alone can always be bypassed by calling this function
-  // directly.
-  const assistantsSnap = await db
-    .collection("users")
-    .where("role", "==", "assistant")
-    .where("facilityIds", "array-contains", facilityId)
-    .limit(1)
-    .get();
-
-  if (!assistantsSnap.empty) {
-    throw new functions.https.HttpsError(
-      "failed-precondition",
-      "Remove or reassign all assistants before deleting this facility."
-    );
-  }
-
-  try {
-    // The logo file in Storage isn't touched by deleting the Firestore
-    // document - cleaned up here explicitly so it doesn't become an
-    // orphaned file. Not every facility has one, so a missing-file
-    // error here is expected and fine, not a real failure.
-    try {
-      await admin.storage().bucket().file(`facility_logos/${facilityId}.png`).delete();
-    } catch (storageError) {
-      // No logo existed for this facility - nothing to clean up.
-    }
-
-    // Remove this facility from every user who has it - not just the
-    // caller. Mirrors deleteFacility above: an assistant left with a
-    // reference to a now-deleted facility is exactly the
-    // dangling-reference problem a manual client-side update can't
-    // reliably fix (assistants aren't in the caller's own account, so
-    // the caller updating only themselves would leave every assistant's
-    // account still pointing at a facility that's gone).
-    const affectedUsers = await db
-      .collection("users")
-      .where("facilityIds", "array-contains", facilityId)
-      .get();
-
-    if (!affectedUsers.empty) {
-      const batch = db.batch();
-      affectedUsers.forEach((userDoc) => {
-        const userData = userDoc.data();
-        const remainingFacilities = (userData.facilities || []).filter(
-          (f) => f && f.facilityId !== facilityId
-        );
-        const remainingFacilityIds = (userData.facilityIds || []).filter(
-          (id) => id !== facilityId
-        );
-        batch.update(userDoc.ref, {
-          facilities: remainingFacilities,
-          facilityIds: remainingFacilityIds,
-        });
-      });
-      await batch.commit();
-    }
-
-    // Recursively deletes the facility document and every subcollection
-    // beneath it - products (and each product's own batches
-    // sub-subcollection), sales, clients, debts, payments, activity
-    // logs, every precomputed summary collection, trash, pending
-    // payment submissions, all of it - in one call, inherently
-    // complete rather than dependent on a hardcoded list.
-    await admin.firestore().recursiveDelete(facilityRef);
-
-    return { success: true, usersUpdated: affectedUsers.size };
-  } catch (error) {
-    console.error(`deleteOwnFacility failed for ${facilityId}:`, error);
-    throw new functions.https.HttpsError(
-      "internal",
-      `Could not delete this facility: ${error.message || error}`
-    );
-  }
-});
+// deleteFacility and deleteOwnFacility: see "WIPE AND DELETE" further down (BE1b-3).
 
 /**
  * Remove User (Platform Admin) - permanently deletes a deactivated
@@ -1599,6 +1464,52 @@ exports.deleteFacility = onCall(DELETION_OPTIONS, async (request) => {
   const facilityDoc = await db.collection("facilities").doc(facilityId).get();
   if (!facilityDoc.exists) {
     throw new HttpsError("not-found", "This facility no longer exists.");
+  }
+
+  return facilityDeletion.remove(facilityId, caller);
+});
+
+/**
+ * Delete Own Facility - a facility Admin deleting a facility they
+ * themselves created, from the View Facilities screen. Distinct from
+ * deleteFacility above in two ways: restricted to the facility's own
+ * creator rather than a Platform Admin, and blocks entirely if any
+ * assistant is still assigned - removing someone's access out from under
+ * them as a side effect of an unrelated delete isn't something a regular
+ * facility Admin should be able to do silently.
+ */
+exports.deleteOwnFacility = onCall(DELETION_OPTIONS, async (request) => {
+  const caller = signedIn(request);
+  const facilityId = facilityIdOf(request);
+
+  const facilityDoc = await db.collection("facilities").doc(facilityId).get();
+  if (!facilityDoc.exists) {
+    throw new HttpsError("not-found", "Facility not found.");
+  }
+
+  // Only this facility's own creator can delete it this way - checked
+  // here server-side, not just assumed from whatever the client claims.
+  if (facilityDoc.data().createdBy !== caller.uid) {
+    throw new HttpsError("permission-denied", "Only this facility's admin can delete it.");
+  }
+
+  // E4b2 (W4): and still an active admin - a creator who was later
+  // deactivated or demoted could delete everything in it before.
+  const callerDoc = await db.collection("users").doc(caller.uid).get();
+  if (!isActiveAdmin(callerDoc.data())) {
+    throw new HttpsError("permission-denied", "Only an active admin can delete a facility.");
+  }
+
+  // Re-checked here too, not just in the client's UI - a client-side
+  // check alone can always be bypassed by calling this function directly.
+  const assistantsSnap = await db
+    .collection("users")
+    .where("role", "==", "assistant")
+    .where("facilityIds", "array-contains", facilityId)
+    .limit(1)
+    .get();
+  if (!assistantsSnap.empty) {
+    throw new HttpsError("failed-precondition", "Remove or reassign all assistants before deleting this facility.");
   }
 
   return facilityDeletion.remove(facilityId, caller);
