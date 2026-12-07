@@ -12,9 +12,6 @@ const assert = require("node:assert/strict");
 const { loadIndexWithFakes } = require("./fake_admin");
 const { FakeTimestamp } = require("./fake_firestore");
 
-// Skipped until the snapshot job changes (next commit).
-const pendingJobs = { skip: "BE1b-3: the snapshot job changes in the next commit" };
-
 class FakeAuth {}
 const index = loadIndexWithFakes(FakeAuth);
 const { exported } = index;
@@ -36,7 +33,7 @@ function seedSmall(id) {
   db().seed(`facilities/${id}/clients`, "C1", { name: "Juma" });
 }
 
-describe("BE1b-3: recordDailySnapshots", pendingJobs, () => {
+describe("BE1b-3: recordDailySnapshots", () => {
   test("a small facility gets exactly what it got before", async () => {
     index.reset();
     seedSmall("F1");

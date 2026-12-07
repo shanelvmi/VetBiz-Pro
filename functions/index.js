@@ -667,8 +667,110 @@ exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
  * snapshot computed with a different formula than what's shown live
  * would make the two numbers subtly, silently disagree.
  */
+//
+// BIG FACILITIES (BE1b-3, BACKEND_AUDIT finding 3). This read every product
+// and every debt of every facility in one 60-second run, so a large facility
+// could stop the run and leave the facilities after it with no snapshot, and
+// the stock map of one document passes 1 MiB at about 30,000 products. Now:
+// - each facility on its own; one that fails is logged and retried by the
+//   next run (at most SNAPSHOT_MAX_ATTEMPTS times), never stopping the others;
+// - products are read in pages; outstanding debt is a sum() aggregation
+//   (Firestore's sum skips values that aren't numbers; the app stores
+//   amountOwed as a number);
+// - the stock map stays in one document up to STOCK_PART_BYTES, exactly as
+//   before. Above that it goes into sibling documents {day}_p1, {day}_p2 ...
+//   (readable under the same rule) and no {day} document is written, so the
+//   app finds none and uses the opening stock it computes, as it does today
+//   (the report reads today's key: see BACKEND_AUDIT, open items);
+// - a time budget: what isn't done when it runs out is done by the next
+//   run. The job also runs every 30 minutes until 05:30 EAT; a run with
+//   nothing left reads one document and stops. A facility finished by a
+//   later run is recorded a little after midnight.
+// Progress for the day is in _jobs/recordDailySnapshots (server-only: no rule
+// matches _jobs).
+const SNAPSHOT_JOB = "recordDailySnapshots";
+const SNAPSHOT_BUDGET_MS = 7 * 60 * 1000; // inside the 540 s timeout
+const SNAPSHOT_MAX_ATTEMPTS = 3;
+const PRODUCT_PAGE = 1000;
+const STOCK_PART_BYTES = 500 * 1000;
+
+// About what Firestore counts for one map entry: the key, its terminator,
+// and an 8-byte number.
+const stockEntryBytes = (productId) => Buffer.byteLength(productId, "utf8") + 1 + 8;
+
+async function snapshotFacility(facilityId, day) {
+  const facilityRef = db.collection("facilities").doc(facilityId);
+
+  let totalProductValue = 0;
+  const sellableStock = {};
+  let stockBytes = 0;
+  let last = null;
+  for (;;) {
+    let page = facilityRef.collection("products").limit(PRODUCT_PAGE);
+    if (last) page = page.startAfter(last);
+    const productsSnap = await page.get();
+    productsSnap.docs.forEach((doc) => {
+      const d = doc.data();
+      const stockQty = Number(d.stockQty) || 0;
+      const sellableQty = Number(d.sellableQty) || 0;
+      const buyPrice = Number(d.buyPrice) || 0;
+      totalProductValue += (stockQty + sellableQty) * buyPrice;
+      sellableStock[doc.id] = sellableQty;
+      stockBytes += stockEntryBytes(doc.id);
+    });
+    if (productsSnap.size < PRODUCT_PAGE) break;
+    last = productsSnap.docs[productsSnap.docs.length - 1];
+  }
+
+  const [debtsSum, clientsCountSnap] = await Promise.all([
+    facilityRef.collection("debts").aggregate({ total: admin.firestore.AggregateField.sum("amountOwed") }).get(),
+    facilityRef.collection("clients").count().get(),
+  ]);
+  const totalOutstanding = debtsSum.data().total || 0;
+  const totalClients = clientsCountSnap.data().count;
+
+  await facilityRef.collection("dailySnapshots").doc(day).set({
+    totalProductValue,
+    totalOutstanding,
+    totalClients,
+    recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+
+  const stockRef = facilityRef.collection("dailyStockSnapshots");
+  if (stockBytes <= STOCK_PART_BYTES) {
+    await stockRef.doc(day).set({
+      sellableStock,
+      recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return;
+  }
+  const parts = [];
+  let part = {};
+  let partBytes = 0;
+  for (const [id, qty] of Object.entries(sellableStock)) {
+    if (partBytes + stockEntryBytes(id) > STOCK_PART_BYTES) {
+      parts.push(part);
+      part = {};
+      partBytes = 0;
+    }
+    part[id] = qty;
+    partBytes += stockEntryBytes(id);
+  }
+  parts.push(part);
+  for (let i = 0; i < parts.length; i++) {
+    await stockRef.doc(`${day}_p${i + 1}`).set({
+      sellableStock: parts[i],
+      part: i + 1,
+      partCount: parts.length,
+      day,
+      recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+  await stockRef.doc(day).delete();
+}
+
 exports.recordDailySnapshots = onSchedule(
-  { schedule: "0 0 * * *", timeZone: "Africa/Dar_es_Salaam" },
+  { schedule: "0,30 0-5 * * *", timeZone: "Africa/Dar_es_Salaam", timeoutSeconds: 540, memory: "512MiB" },
   async (event) => {
   // WHICH DAY (BE1b-2). This runs at 00:00 EAT and records the balances as
   // the day that has just ENDED left them, so it is filed under that day:
@@ -681,65 +783,44 @@ exports.recordDailySnapshots = onSchedule(
   const ranAt = event && event.scheduleTime ? new Date(event.scheduleTime) : new Date();
   const today = dayKeyEAT(new Date(ranAt.getTime() - 24 * 60 * 60 * 1000)); // YYYY-MM-DD, the day that ended
 
+  const started = Date.now();
+
+  const jobRef = db.collection("_jobs").doc(SNAPSHOT_JOB);
+  const jobSnap = await jobRef.get();
+  let job = jobSnap.exists ? jobSnap.data() : null;
+  if (!job || job.day !== today) {
+    job = { day: today, done: {}, attempts: {}, complete: false };
+    await jobRef.set(job);
+  }
+  if (job.complete) return; // the day is done; a later run reads only this
+
   const facilitiesSnap = await db.collection("facilities").get();
+  const isSettled = (id) => job.done[id] === true || (job.attempts[id] || 0) >= SNAPSHOT_MAX_ATTEMPTS;
+  let ranOut = false;
 
   for (const facilityDoc of facilitiesSnap.docs) {
     const facilityId = facilityDoc.id;
+    if (isSettled(facilityId)) continue;
+    if (Date.now() - started >= SNAPSHOT_BUDGET_MS) {
+      ranOut = true;
+      break;
+    }
 
     try {
-      const [productsSnap, debtsSnap, clientsCountSnap] = await Promise.all([
-        db.collection("facilities").doc(facilityId).collection("products").get(),
-        db.collection("facilities").doc(facilityId).collection("debts").get(),
-        db.collection("facilities").doc(facilityId).collection("clients").count().get(),
-      ]);
-
-      let totalProductValue = 0;
-      const sellableStock = {};
-      productsSnap.docs.forEach((doc) => {
-        const d = doc.data();
-        const stockQty = Number(d.stockQty) || 0;
-        const sellableQty = Number(d.sellableQty) || 0;
-        const buyPrice = Number(d.buyPrice) || 0;
-        totalProductValue += (stockQty + sellableQty) * buyPrice;
-        sellableStock[doc.id] = sellableQty;
-      });
-
-      let totalOutstanding = 0;
-      debtsSnap.docs.forEach((doc) => {
-        const d = doc.data();
-        totalOutstanding += Number(d.amountOwed) || 0;
-      });
-
-      const totalClients = clientsCountSnap.data().count;
-
-      await Promise.all([
-        db
-          .collection("facilities")
-          .doc(facilityId)
-          .collection("dailySnapshots")
-          .doc(today)
-          .set({
-            totalProductValue,
-            totalOutstanding,
-            totalClients,
-            recordedAt: admin.firestore.FieldValue.serverTimestamp(),
-          }),
-        db
-          .collection("facilities")
-          .doc(facilityId)
-          .collection("dailyStockSnapshots")
-          .doc(today)
-          .set({
-            sellableStock,
-            recordedAt: admin.firestore.FieldValue.serverTimestamp(),
-          }),
-      ]);
+      await snapshotFacility(facilityId, today);
+      job.done[facilityId] = true;
+      await jobRef.update({ [`done.${facilityId}`]: true });
     } catch (error) {
-      console.error(`Error recording daily snapshot for facility ${facilityId}:`, error);
+      job.attempts[facilityId] = (job.attempts[facilityId] || 0) + 1;
+      console.error(`Error recording daily snapshot for facility ${facilityId} (attempt ${job.attempts[facilityId]}):`, error);
+      await jobRef.update({ [`attempts.${facilityId}`]: admin.firestore.FieldValue.increment(1) });
     }
   }
 
-  console.log("Daily snapshot sweep complete.");
+  if (!ranOut && facilitiesSnap.docs.every((d) => isSettled(d.id))) {
+    await jobRef.update({ complete: true });
+  }
+  console.log(`Daily snapshot sweep for ${today}: ${ranOut ? "out of time, the next run carries on" : "complete"}.`);
 });
 
 // Mirrors SubscriptionProvider's exact status/wording logic (Dart side)
