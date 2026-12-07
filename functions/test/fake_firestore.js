@@ -23,6 +23,8 @@ class FakeTimestamp {
 const FieldValue = {
   serverTimestamp: () => ({ __sentinel: "serverTimestamp" }),
   arrayUnion: (...items) => ({ __sentinel: "arrayUnion", items }),
+  // BE1b-2: the summary triggers add with increment().
+  increment: (n) => ({ __sentinel: "increment", n }),
 };
 
 class HttpsError extends Error {
@@ -43,6 +45,8 @@ function resolve(existing, patch, now) {
       const list = Array.isArray(out[key]) ? [...out[key]] : [];
       for (const item of value.items) if (!list.some((x) => same(x, item))) list.push(item);
       out[key] = list;
+    } else if (value && value.__sentinel === "increment") {
+      out[key] = (typeof out[key] === "number" ? out[key] : 0) + value.n;
     } else {
       out[key] = value;
     }
@@ -83,7 +87,8 @@ class FakeDb {
   batch() {
     const ops = [];
     return {
-      set: (ref, data) => ops.push(() => ref.set(data)),
+      set: (ref, data, opts) => ops.push(() => ref.set(data, opts)),
+      create: (ref, data) => ops.push(() => ref.create(data)),
       update: (ref, patch) => ops.push(() => ref.update(patch)),
       delete: (ref) => ops.push(() => ref.delete()),
       commit: async () => {
@@ -105,9 +110,10 @@ class FakeDb {
           reads.set(ref.path, this.docs.has(ref.path) ? this.docs.get(ref.path).version : 0);
           return snap;
         },
-        set: (ref, data) => writes.push(() => ref.set(data)),
-        update: (ref, patch) => writes.push(() => ref.update(patch)),
-        delete: (ref) => writes.push(() => ref.delete()),
+        set: (ref, data, opts) => writes.push(() => ref._setSync(data, opts)),
+        create: (ref, data) => writes.push(() => ref._createSync(data)),
+        update: (ref, patch) => writes.push(() => ref._updateSync(patch)),
+        delete: (ref) => writes.push(() => ref._deleteSync()),
       };
       const result = await fn(tx);
       const stale = [...reads].some(([path, v]) => (this.docs.has(path) ? this.docs.get(path).version : 0) !== v);
@@ -116,8 +122,17 @@ class FakeDb {
       // nothing able to run in between - a real commit is atomic. (An earlier
       // version awaited between writes, which let a second transaction slip in
       // after the first had written some of its changes but not all.)
-      const applied = writes.map((w) => w());
-      await Promise.all(applied);
+      // And all or nothing (BE1b-2): if one write fails (create() on a
+      // document that exists, a write refused by failWrites), none of them
+      // stays, as in a real commit. The writes are synchronous, so the
+      // restore below can't lose another caller's write.
+      const backup = new Map(this.docs);
+      try {
+        for (const w of writes) w();
+      } catch (error) {
+        this.docs = backup;
+        throw error;
+      }
       return result;
     }
     throw new Error("transaction kept conflicting");
@@ -143,6 +158,17 @@ class FakeCollection {
     q.filters = [...this.filters, { field, op, value }];
     return q;
   }
+  orderBy() {
+    return this;
+  }
+  count() {
+    return {
+      get: async () => {
+        const { size } = await this.get();
+        return { data: () => ({ count: size }) };
+      },
+    };
+  }
   // The fake returns every match; enough for the "is anyone left?" checks.
   limit() {
     return this;
@@ -157,6 +183,7 @@ class FakeCollection {
           const v = data[field];
           if (op === "==") return value === null ? v === null : v === value;
           if (op === "array-contains") return Array.isArray(v) && v.includes(value);
+          if (op === "<") return v !== undefined && comparable(v) < comparable(value);
           throw new Error(`fake: unsupported operator ${op}`);
         });
       })
@@ -191,24 +218,45 @@ class FakeDocRef {
     const prev = this.db.docs.get(this.path);
     this.db.docs.set(this.path, { data, version: (prev ? prev.version : 0) + 1 });
   }
-  async set(data) {
-    this._write(resolve({}, data, this.db.clock));
+  // The synchronous halves are what a transaction commits with (all or
+  // nothing, see runTransaction); the async ones are the public API.
+  _setSync(data, opts) {
+    const prev = this.db.docs.get(this.path);
+    const base = opts && opts.merge && prev ? prev.data : {};
+    this._write(resolve(base, data, this.db.clock));
   }
-  async create(data) {
+  _createSync(data) {
     if (this.db.docs.has(this.path)) {
       throw Object.assign(new Error("ALREADY_EXISTS"), { code: 6 });
     }
     this._write(resolve({}, data, this.db.clock));
   }
-  async update(patch) {
+  _updateSync(patch) {
     const prev = this.db.docs.get(this.path);
     if (!prev) throw Object.assign(new Error("NOT_FOUND"), { code: 5 });
     this._write(resolve(prev.data, patch, this.db.clock));
   }
-  async delete() {
+  _deleteSync() {
     if (this.db.failWrites && this.db.failWrites(this.path)) throw new Error("fake: write refused");
     this.db.docs.delete(this.path);
   }
+  async set(data, opts) {
+    this._setSync(data, opts);
+  }
+  async create(data) {
+    this._createSync(data);
+  }
+  async update(patch) {
+    this._updateSync(patch);
+  }
+  async delete() {
+    this._deleteSync();
+  }
+}
+
+// Timestamps compare by their moment; anything else as itself.
+function comparable(v) {
+  return v instanceof FakeTimestamp ? v.toDate().getTime() : v;
 }
 
 // Deep copy that keeps FakeTimestamp instances usable (JSON would flatten them).

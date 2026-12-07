@@ -1,0 +1,13 @@
+{
+  "_comment": "BE1b-2: the day a summary is filed under. Read by BOTH functions/test/triggers.test.js (the server's dayKeyEAT, from the UTC instant) and test/be1b2_day_key_test.dart (the app's summaryDayKey, from the wall clock a device in Tanzania shows). eat is utc + 3 h; both tests check that too.",
+  "cases": [
+    { "label": "23:59 EAT", "utc": "2026-03-01T20:59:00.000Z", "eat": "2026-03-01T23:59:00", "key": "2026-03-01" },
+    { "label": "00:00 EAT (21:00 UTC)", "utc": "2026-03-01T21:00:00.000Z", "eat": "2026-03-02T00:00:00", "key": "2026-03-02" },
+    { "label": "01:00 EAT, the owner's example", "utc": "2026-03-01T22:00:00.000Z", "eat": "2026-03-02T01:00:00", "key": "2026-03-02" },
+    { "label": "00:00 UTC", "utc": "2026-03-02T00:00:00.000Z", "eat": "2026-03-02T03:00:00", "key": "2026-03-02" },
+    { "label": "02:59 UTC", "utc": "2026-03-02T02:59:00.000Z", "eat": "2026-03-02T05:59:00", "key": "2026-03-02" },
+    { "label": "21:00 UTC on New Year's Eve", "utc": "2026-12-31T21:00:00.000Z", "eat": "2027-01-01T00:00:00", "key": "2027-01-01" },
+    { "label": "20:59:59.999 UTC, the last moment of a day", "utc": "2026-12-31T20:59:59.999Z", "eat": "2026-12-31T23:59:59.999", "key": "2026-12-31" },
+    { "label": "leap day", "utc": "2028-02-28T21:30:00.000Z", "eat": "2028-02-29T00:30:00", "key": "2028-02-29" }
+  ]
+}
