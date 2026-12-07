@@ -192,4 +192,9 @@ class AppTimeouts {
   /// BE1b-3: the pause before asking again when the server says another
   /// call of the same job is still working (busy).
   static const Duration facilityDeletionBusyRetry = Duration(seconds: 5);
+
+  /// BE1c-1: the longest start-up waits for App Check to activate, so a slow
+  /// or stuck provider never holds the app back (it starts without App Check
+  /// instead; docs/APP_CHECK.md).
+  static const Duration appCheckActivate = Duration(seconds: 3);
 }
