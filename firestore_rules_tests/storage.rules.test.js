@@ -21,8 +21,10 @@ let env;
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-vetbiz-rules',
-    firestore: { rules: fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8') },
-    storage: { rules: fs.readFileSync(path.join(__dirname, '..', 'storage.rules'), 'utf8') },
+    // BE1b-1: FIRESTORE_RULES_FILE / STORAGE_RULES_FILE run the same tests against
+    // another copy of the rules (to show a new test fails on the old rules).
+    firestore: { rules: fs.readFileSync(process.env.FIRESTORE_RULES_FILE || path.join(__dirname, '..', 'firestore.rules'), 'utf8') },
+    storage: { rules: fs.readFileSync(process.env.STORAGE_RULES_FILE || path.join(__dirname, '..', 'storage.rules'), 'utf8') },
   });
 });
 
@@ -255,4 +257,31 @@ test('login poster and logo [AN1]: the unused paths are gone - nobody uploads, r
     await assertFails(signedOutRef(p).getDownloadURL());
     await assertFails(ref('pa', p).delete());
   }
+});
+
+// ---------------------------------------------------------------------------
+// BE1b-1: an ACTIVE member only. A pending (not yet approved) or deactivated
+// assistant is already in the facility's list, and must reach none of its
+// files. (Fails on the storage rules before BE1b-1.)
+// ---------------------------------------------------------------------------
+const seedNotActive = () => env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await db.collection('users').doc('pending').set({ uid: 'pending', role: 'assistant', status: 'pending', facilityIds: ['F1'] });
+  await db.collection('users').doc('deactivated').set({ uid: 'deactivated', role: 'assistant', status: 'deactivated', facilityIds: ['F1'] });
+});
+
+test('BE1b-1: a pending or deactivated assistant can NOT read a payment proof or upload anything for the facility', async () => {
+  await seedNotActive();
+  for (const uid of ['pending', 'deactivated']) {
+    await assertFails(ref(uid, 'payment_proofs/F1/1700000000000.jpg').getDownloadURL());
+    await assertFails(upload(uid, 'payment_proofs/F1/1700000000009.jpg'));
+    await assertFails(upload(uid, 'product_images/F1/p9.jpg'));
+    await assertFails(upload(uid, 'facility_logos/F1.png', png));
+    await assertFails(ref(uid, 'product_images/F1/p1.jpg').delete());
+  }
+});
+
+test('BE1b-1 (as before): the active assistant still reads payment proofs and uploads product images', async () => {
+  await assertSucceeds(ref('assistant', 'payment_proofs/F1/1700000000000.jpg').getDownloadURL());
+  await assertSucceeds(upload('assistant', 'product_images/F1/p9.jpg'));
 });

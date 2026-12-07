@@ -31,7 +31,9 @@ let env;
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-vetbiz-rules',
-    firestore: { rules: fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8') },
+    // BE1b-1: FIRESTORE_RULES_FILE / STORAGE_RULES_FILE run the same tests against
+    // another copy of the rules (to show a new test fails on the old rules).
+    firestore: { rules: fs.readFileSync(process.env.FIRESTORE_RULES_FILE || path.join(__dirname, '..', 'firestore.rules'), 'utf8') },
   });
 });
 
@@ -920,6 +922,27 @@ const seedDebt = () => env.withSecurityRulesDisabled(async (ctx) => {
   await f1(db, 'debts/sale_D1').set({ clientId: 'cD', amountOwed: 5000, saleId: 'D1', source: 'Sale', timestamp: new Date() });
 });
 
+// BE1b-1: a repayment as AddPaymentScreen writes it, in ONE batch: the
+// payment, the client's balance down with the payment named on it
+// (lastPaymentId), and the debt lowered (debtUpdate) or deleted
+// (debtDelete). Each part can be left out or changed to try a forgery.
+const repaymentDoc = (uid, clientId, debtId, amount) => ({
+  clientId, clientName: 'Juma', debtId, saleId: 'D1', serviceId: null, items: [],
+  amount, timestamp: new Date(), paidById: uid, source: 'debt_repayment', paymentMethod: 'Cash',
+});
+const repay = (uid, { paymentId, amount, paymentClientId = 'cD', debtId = 'sale_D1', paymentDebtId = debtId,
+  debtUpdate, debtDelete, payment = true, link = paymentId, balanceDown = amount }) => {
+  const db = as(uid);
+  const batch = db.batch();
+  if (payment) batch.set(f1(db, `payments/${paymentId}`), repaymentDoc(uid, paymentClientId, paymentDebtId, amount));
+  const clientChange = { balance: firebase.firestore.FieldValue.increment(-balanceDown) };
+  if (link !== null) clientChange.lastPaymentId = link;
+  batch.update(f1(db, 'clients/cD'), clientChange);
+  if (debtUpdate) batch.update(f1(db, `debts/${debtId}`), debtUpdate);
+  if (debtDelete) batch.delete(f1(db, `debts/${debtId}`));
+  return batch.commit();
+};
+
 test('C4 [E4d-1]: a debt must name a client and owe more than zero (assistant and admin)', async () => {
   for (const uid of ['assistant', 'owner']) {
     await assertFails(debtsOf(uid).doc(`zero-${uid}`).set({ clientId: 'c1', amountOwed: 0 }));
@@ -940,13 +963,13 @@ test('C4 [E4d-1]: an assistant can NOT delete a debt without lowering the client
   await assertFails(batch.commit());
 });
 
-test('C4 [E4d-1]: an assistant deletes a debt in the same write that lowers the balance (a payment that settles it)', async () => {
+// BE1b-1: the balance going down is no longer enough on its own (an
+// assistant could lower it by hand): the same write records the payment and
+// names it on the client (AddPaymentScreen). The bare version is refused in
+// the BE1b-1 section.
+test('C4 [E4d-1]: an assistant deletes a debt in the same write that records a payment settling it', async () => {
   await seedDebt();
-  const db = as('assistant');
-  const batch = db.batch();
-  batch.delete(f1(db, 'debts/sale_D1'));
-  batch.update(f1(db, 'clients/cD'), { balance: firebase.firestore.FieldValue.increment(-5000) });
-  await assertSucceeds(batch.commit());
+  await assertSucceeds(repay('assistant', { paymentId: 'payD', amount: 5000, debtDelete: true }));
 });
 
 test('C4 [E4d-1]: an admin may delete a debt on its own, as today', async () => {
@@ -1055,10 +1078,12 @@ test('C4 update [E4d-2]: an assistant can NOT replay Edit Service, which raises 
   await assertRefusedShape('updateService raises the unpaid amount (Edit Service)', 'assistant');
 });
 
+// BE1b-1: with the payment recorded in the same write (lowering amountOwed
+// alone is refused now: see the BE1b-1 section).
 test('C4 update [E4d-2]: an assistant lowers a debt (a payment), with or without updatedAt', async () => {
   await seedDebt();
-  await assertSucceeds(debtsOf('assistant').doc('sale_D1').update({ amountOwed: 4000 }));
-  await assertSucceeds(debtsOf('assistant').doc('sale_D1').update({ amountOwed: 3000, updatedAt: new Date() }));
+  await assertSucceeds(repay('assistant', { paymentId: 'payA', amount: 1000, debtUpdate: { amountOwed: 4000 } }));
+  await assertSucceeds(repay('assistant', { paymentId: 'payB', amount: 1000, debtUpdate: { amountOwed: 3000, updatedAt: new Date() } }));
 });
 
 test('C4 update [E4d-2]: an admin may raise or rewrite a debt, but not below zero', async () => {
@@ -1496,4 +1521,195 @@ test('AN1 announcements: anyone reads them, signed out too (the login page)', as
   await assertSucceeds(signedOut().collection('public_announcements').doc('A1').get());
   await assertSucceeds(signedOut().collection('public_announcements').orderBy('timestamp', 'desc').get());
   await assertSucceeds(as('assistant').collection('public_announcements').where('urgent', '==', true).get());
+});
+
+// ======================================================================
+// BE1b-1 (owner decisions, docs/BACKEND_AUDIT.md findings 1 and 9):
+// - a member must be ACTIVE: a pending (not yet approved) or deactivated
+//   person in the facility's list reads and writes nothing of it, only their
+//   own profile;
+// - only a recorded payment lowers what a client owes, for anyone but an
+//   admin;
+// - platform_config: only the settings document, fetched by id.
+// Every test here fails on the rules before BE1b-1 (run with
+// FIRESTORE_RULES_FILE=<old copy>), except those marked "as before".
+// ======================================================================
+
+const seedPeopleNotActive = () => env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  const f1List = [{ facilityId: 'F1', name: 'Ukuli', type: 'Agrovet' }];
+  await db.collection('users').doc('pending').set({
+    uid: 'pending', fullName: 'Pendo Pending', role: 'assistant', status: 'pending', facilityIds: ['F1'], facilities: f1List,
+  });
+  await db.collection('users').doc('deactivated').set({
+    uid: 'deactivated', fullName: 'Dora Deactivated', role: 'assistant', status: 'deactivated', facilityIds: ['F1'], facilities: f1List,
+  });
+  await db.collection('users').doc('deactivatedAdmin').set({
+    uid: 'deactivatedAdmin', fullName: 'Deo Admin', role: 'admin', previousRole: 'assistant', status: 'deactivated',
+    facilityIds: ['F1'], facilities: f1List,
+  });
+  await f1(db, 'clients/cP').set({ name: 'Juma', balance: 1000 });
+  await f1(db, 'sales/sP').set({ clientId: 'cP', totalAmount: 1000, totalPaid: 0, timestamp: new Date() });
+});
+
+const F1_READS = ['clients', 'sales', 'services', 'transactions', 'debts', 'payments', 'products', 'notifications',
+  'dailySummaries', 'dailyReports', 'counters', 'stockAdditions'];
+
+test('BE1b-1 pending: a pending assistant reads none of the facility (the facility, any collection, by id)', async () => {
+  await seedPeopleNotActive();
+  const db = as('pending');
+  await assertFails(db.doc('facilities/F1').get());
+  for (const c of F1_READS) await assertFails(db.collection(`facilities/F1/${c}`).get());
+  await assertFails(f1(db, 'clients/cP').get());
+  await assertFails(f1(db, 'sales/sP').get());
+  await assertFails(db.collection('facilities/F1/activity_logs').where('userId', '==', 'pending').get());
+});
+
+test('BE1b-1 pending: a pending assistant writes nothing (sale, client, payment, transaction, log, batch)', async () => {
+  await seedPeopleNotActive();
+  const db = as('pending');
+  await assertFails(f1(db, 'sales/sNew').set({ clientId: null, totalAmount: 100, totalPaid: 100, timestamp: new Date() }));
+  await assertFails(f1(db, 'clients/cNew').set({ name: 'X', balance: 0 }));
+  await assertFails(f1(db, 'clients/cP').update({ name: 'Renamed' }));
+  await assertFails(f1(db, 'payments/pNew').set({ clientId: null, amount: 100, timestamp: new Date(), paidById: 'pending' }));
+  await assertFails(f1(db, 'transactions/tNew').set({ amount: 100, type: 'expense' }));
+  await assertFails(f1(db, 'activity_logs/lNew').set({ userId: 'pending', timestamp: serverTime(), description: 'x' }));
+  await assertFails(f1(db, 'notificationState/pending').set({ read: {} }));
+});
+
+test('BE1b-1 pending (as before): a pending assistant still reads their own profile (the app checks their status), nobody else\'s', async () => {
+  await seedPeopleNotActive();
+  await assertSucceeds(users('pending').doc('pending').get());
+  await assertFails(users('pending').doc('assistant').get());
+  await assertFails(users('pending').doc('owner').get());
+});
+
+test('BE1b-1 deactivated: a deactivated assistant and a deactivated Co-admin read and write nothing of the facility', async () => {
+  await seedPeopleNotActive();
+  for (const uid of ['deactivated', 'deactivatedAdmin']) {
+    const db = as(uid);
+    await assertFails(db.doc('facilities/F1').get());
+    await assertFails(db.collection('facilities/F1/clients').get());
+    await assertFails(f1(db, 'clients/cP').update({ name: 'Renamed' }));
+    await assertFails(f1(db, 'sales/sNew').set({ clientId: null, totalAmount: 100, totalPaid: 100, timestamp: new Date() }));
+    await assertSucceeds(users(uid).doc(uid).get());
+  }
+  await assertFails(as('deactivatedAdmin').collection('inviteCodes').where('facilityId', '==', 'F1').get());
+});
+
+test('BE1b-1 active (as before): the approved assistant, the owner and the Co-admin read and write as today', async () => {
+  await seedPeopleNotActive();
+  for (const uid of ['assistant', 'owner', 'coadmin']) {
+    const db = as(uid);
+    await assertSucceeds(db.doc('facilities/F1').get());
+    for (const c of ['clients', 'sales', 'debts', 'payments', 'products', 'notifications']) {
+      await assertSucceeds(db.collection(`facilities/F1/${c}`).get());
+    }
+    await assertSucceeds(f1(db, `clients/c-${uid}`).set({ name: 'New', balance: 0 }));
+    await assertSucceeds(f1(db, 'clients/cP').update({ name: `Renamed by ${uid}` }));
+    await assertSucceeds(f1(db, `sales/s-${uid}`).set({ clientId: null, totalAmount: 100, totalPaid: 100, timestamp: new Date() }));
+  }
+});
+
+test('BE1b-1 status (as before): an account with no status written still counts as active (the server and the app agree)', async () => {
+  await env.withSecurityRulesDisabled((ctx) => ctx.firestore().collection('users').doc('legacy').set({
+    uid: 'legacy', role: 'assistant', facilityIds: ['F1'],
+  }));
+  await assertSucceeds(as('legacy').collection('facilities/F1/clients').get());
+});
+
+// ---------------------------------------------------------------------------
+// Debts: only a recorded payment lowers them. (seedDebt: client cD owes
+// 5000, debt sale_D1 of 5000.)
+
+test('BE1b-1 debt: an assistant can NOT lower a client\'s balance by hand, nor to zero', async () => {
+  await seedDebt();
+  const clientsOf = (uid) => as(uid).collection('facilities/F1/clients');
+  await assertFails(clientsOf('assistant').doc('cD').update({ balance: 4000 }));
+  await assertFails(clientsOf('assistant').doc('cD').update({ balance: 0 }));
+  await assertFails(clientsOf('assistant').doc('cD').update({ balance: firebase.firestore.FieldValue.increment(-5000) }));
+  // A whole-client rewrite (Edit Client writes toMap()) with a lower balance.
+  await assertFails(clientsOf('assistant').doc('cD').set({ name: 'Juma', balance: 1000 }));
+});
+
+test('BE1b-1 debt: an assistant can NOT lower a debt alone, nor delete it with only the balance lowered', async () => {
+  await seedDebt();
+  await assertFails(debtsOf('assistant').doc('sale_D1').update({ amountOwed: 4000 }));
+  // The old C4 escape: delete the debt and lower the balance in one write.
+  await assertFails(repay('assistant', { paymentId: 'x', amount: 5000, payment: false, link: null, debtDelete: true }));
+});
+
+test('BE1b-1 debt: a payment must really be new, for this client, this debt and this amount', async () => {
+  await seedDebt();
+  // Naming a payment that already exists (p1, seeded) - no payment in this write.
+  await assertFails(repay('assistant', { paymentId: 'p1', amount: 5000, payment: false, debtDelete: true }));
+  // Balance down by more than the payment.
+  await assertFails(repay('assistant', { paymentId: 'pay1', amount: 1000, balanceDown: 5000, debtUpdate: { amountOwed: 4000 } }));
+  // The debt down by more than the payment.
+  await assertFails(repay('assistant', { paymentId: 'pay2', amount: 1000, debtUpdate: { amountOwed: 1000 } }));
+  // A payment for another client.
+  await assertFails(repay('assistant', { paymentId: 'pay3', amount: 1000, paymentClientId: 'cOther', debtUpdate: { amountOwed: 4000 } }));
+  // A payment against another debt.
+  await assertFails(repay('assistant', { paymentId: 'pay4', amount: 1000, paymentDebtId: 'sale_OTHER', debtUpdate: { amountOwed: 4000 } }));
+  // Settling (deleting) a 5000 debt with a 1000 payment.
+  await assertFails(repay('assistant', { paymentId: 'pay5', amount: 1000, debtDelete: true }));
+  // Not named on the client.
+  await assertFails(repay('assistant', { paymentId: 'pay6', amount: 1000, link: null, debtUpdate: { amountOwed: 4000 } }));
+});
+
+test('BE1b-1 debt: the payment flows pass for the assistant, the owner and the Co-admin (partial, settles, no debt)', async () => {
+  for (const uid of ['assistant', 'owner', 'coadmin']) {
+    await seedDebt();
+    await assertSucceeds(repay(uid, { paymentId: `part-${uid}`, amount: 1000, debtUpdate: { amountOwed: 4000 } }));
+    await assertSucceeds(repay(uid, { paymentId: `rest-${uid}`, amount: 4000, debtDelete: true }));
+    // A payment on the client's balance with no debt picked (Record Payment from Debtors).
+    await seedDebt();
+    await assertSucceeds(repay(uid, { paymentId: `free-${uid}`, amount: 500, debtId: 'sale_D1', paymentDebtId: null }));
+  }
+});
+
+test('BE1b-1 debt (as before): an assistant raises a balance (a credit sale) and edits a client without touching it', async () => {
+  await seedDebt();
+  const clientsOf = (uid) => as(uid).collection('facilities/F1/clients');
+  await assertSucceeds(clientsOf('assistant').doc('cD').update({ balance: firebase.firestore.FieldValue.increment(2000) }));
+  await assertSucceeds(clientsOf('assistant').doc('cD').update({ name: 'Juma Hamisi', phone: '0712000001' }));
+});
+
+test('BE1b-1 debt (as before): an admin adjusts a balance or a debt directly (Edit Service, Trash)', async () => {
+  for (const uid of ['owner', 'coadmin']) {
+    await seedDebt();
+    const clientsOf = as(uid).collection('facilities/F1/clients');
+    await assertSucceeds(clientsOf.doc('cD').update({ balance: 3000 }));
+    await assertSucceeds(debtsOf(uid).doc('sale_D1').update({ amountOwed: 3000 }));
+    await assertSucceeds(debtsOf(uid).doc('sale_D1').delete());
+  }
+});
+
+// ---------------------------------------------------------------------------
+// platform_config: the settings document by id, for anyone (the Register
+// screen reads maxFacilitiesPerAdmin before sign-in); nothing else.
+
+const seedPlatformConfig = () => env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await db.collection('platform_config').doc('settings').set({ maxFacilitiesPerAdmin: 6, trialDays: 14, maintenanceMode: false });
+  await db.collection('platform_config').doc('internal').set({ note: 'not for the app' });
+});
+
+test('BE1b-1 platform_config (as before): anyone fetches settings by id, signed out too; a Platform Admin writes it', async () => {
+  await seedPlatformConfig();
+  for (const db of [signedOut(), as('assistant'), as('owner'), as('pending'), as('pa')]) {
+    await assertSucceeds(db.collection('platform_config').doc('settings').get());
+  }
+  await assertSucceeds(as('pa').collection('platform_config').doc('settings').set({ trialDays: 30 }, { merge: true }));
+  await assertFails(as('owner').collection('platform_config').doc('settings').set({ trialDays: 30 }, { merge: true }));
+});
+
+test('BE1b-1 platform_config: nobody but a Platform Admin lists it or reads another document', async () => {
+  await seedPlatformConfig();
+  for (const db of [signedOut(), as('assistant'), as('owner')]) {
+    await assertFails(db.collection('platform_config').get());
+    await assertFails(db.collection('platform_config').doc('internal').get());
+  }
+  await assertSucceeds(as('pa').collection('platform_config').get());
+  await assertSucceeds(as('pa').collection('platform_config').doc('internal').get());
 });
