@@ -9,12 +9,26 @@
 // empties both before each test.
 
 const Module = require("node:module");
+const fs = require("node:fs");
+const path = require("node:path");
 const { FakeDb, FakeTimestamp, FieldValue, AggregateField, FieldPath } = require("./fake_firestore");
 
 let loaded = null;
 
-function loadIndexWithFakes(FakeAuth) {
-  if (loaded) return loaded;
+// BE1c-1: a separate copy of index.js with its source changed by [transform]
+// (for example a constant flipped), compiled as index.js so its own requires
+// resolve. Not cached: the usual copy above is untouched.
+function compileIndex(transform) {
+  const file = require.resolve("../index.js");
+  const copy = new Module(file, module);
+  copy.filename = file;
+  copy.paths = Module._nodeModulePaths(path.dirname(file));
+  copy._compile(transform(fs.readFileSync(file, "utf8")), file);
+  return copy.exports;
+}
+
+function loadIndexWithFakes(FakeAuth, { transform } = {}) {
+  if (loaded && !transform) return loaded;
   const db = new FakeDb();
   const auth = new FakeAuth();
   // What each call deleted, in order: "facilities/F1/sales", "facilities/F1".
@@ -59,12 +73,12 @@ function loadIndexWithFakes(FakeAuth) {
   };
   let exported;
   try {
-    exported = require("../index.js");
+    exported = transform ? compileIndex(transform) : require("../index.js");
   } finally {
     Module._load = originalLoad;
   }
 
-  loaded = {
+  const fakes = {
     exported,
     db,
     auth,
@@ -82,7 +96,8 @@ function loadIndexWithFakes(FakeAuth) {
       Object.assign(auth, new FakeAuth());
     },
   };
-  return loaded;
+  if (!transform) loaded = fakes;
+  return fakes;
 }
 
 module.exports = { loadIndexWithFakes };
