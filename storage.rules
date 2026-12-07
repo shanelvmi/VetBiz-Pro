@@ -14,10 +14,12 @@ service firebase.storage {
       return request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp'] &&
         request.resource.size <= 1024 * 1024;
     }
+    // BE1b-1: and an ACTIVE member, as firestore.rules isInFacility: a
+    // pending (not yet approved) assistant is already in the list.
     function isMemberOf(facilityId) {
+      let me = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
       return request.auth != null &&
-        facilityId in
-          firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('facilityIds', []);
+        facilityId in me.get('facilityIds', []) && me.get('status', 'active') == 'active';
     }
     function isPlatformAdmin() {
       return request.auth != null &&

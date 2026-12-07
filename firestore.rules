@@ -19,8 +19,16 @@ service cloud.firestore {
     function isAdmin() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
+    // BE1b-1: a member, AND an active one. A pending assistant is put in the
+    // facility's list the moment they join (joinWithInvite), before anyone
+    // approves them, and the app only signed them out - the database still
+    // let them read and write everything. Same document as the list, so no
+    // extra read. A missing status counts as active, as the server's
+    // isActiveAdmin and the app's entry check (main.dart) both treat it;
+    // the server always writes one.
     function isInFacility(facilityId) {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.facilityIds.hasAny([facilityId]);
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return me.facilityIds.hasAny([facilityId]) && me.get('status', 'active') == 'active';
     }
     function sharesAFacilityWith(userId) {
       let myFacilityIds = get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('facilityIds', []);
@@ -106,12 +114,38 @@ service cloud.firestore {
       return !(field in next) || next[field] >= 0 ||
         (resource != null && field in resource.data && next[field] == resource.data[field]);
     }
-    // True when this request (batch or transaction) leaves the client's
-    // balance lower than it was: 2 lookups, only on a debt delete (C4).
-    function isLoweringClientBalance(facilityId, clientId) {
-      let path = /databases/$(database)/documents/facilities/$(facilityId)/clients/$(clientId);
-      return clientId is string && exists(path) && existsAfter(path) &&
-        getAfter(path).data.get('balance', 0) < get(path).data.get('balance', 0);
+    // BE1b-1 (owner decision): only a RECORDED payment lowers what a client
+    // owes. A payment's batch (AddPaymentScreen) creates the payment and
+    // writes its id on the client as lastPaymentId, so a rule can find it:
+    // rules can only look up a document whose path they can name. True when
+    // [paymentId] is created by this very request, for this client, for
+    // [amount] (to 0.01 TSh: amounts are doubles; [atLeast]: or more, for a
+    // payment that settles a debt), and - when [debtId] is given - against
+    // that debt. An admin is not held to this (they still adjust balances
+    // directly: Edit Service, Trash).
+    function isNewPaymentFor(facilityId, clientId, paymentId, amount, debtId, atLeast) {
+      let path = /databases/$(database)/documents/facilities/$(facilityId)/payments/$(paymentId);
+      return paymentId is string && paymentId.size() > 0 && !exists(path) && existsAfter(path) &&
+        getAfter(path).data.get('clientId', null) == clientId &&
+        (atLeast ? getAfter(path).data.get('amount', 0) > amount - 0.01
+                 : math.abs(getAfter(path).data.get('amount', 0) - amount) < 0.01) &&
+        (debtId == null || getAfter(path).data.get('debtId', null) == debtId);
+    }
+    // A client's balance may go up (a credit sale) or stay; it goes down only
+    // with a new payment of exactly the difference, named on the client.
+    function isBalanceDownOnlyByPayment(facilityId, clientId) {
+      let before = resource.data.get('balance', 0);
+      let after = request.resource.data.get('balance', 0);
+      return after >= before ||
+        isNewPaymentFor(facilityId, clientId, request.resource.data.get('lastPaymentId', ''), before - after, null, false);
+    }
+    // A debt goes down by [amount] only with a new payment against it, named
+    // on its client in the same request (C4, replacing "the balance went
+    // down", which a bare balance edit could fake).
+    function isDebtPaidDownBy(facilityId, debtId, clientId, amount, atLeast) {
+      let clientPath = /databases/$(database)/documents/facilities/$(facilityId)/clients/$(clientId);
+      return clientId is string && existsAfter(clientPath) &&
+        isNewPaymentFor(facilityId, clientId, getAfter(clientPath).data.get('lastPaymentId', ''), amount, debtId, atLeast);
     }
     function areStockQuantitiesAtOrAboveZero() {
       return isQuantityAtOrAboveZero('stockQty') && isQuantityAtOrAboveZero('sellableQty');
@@ -299,7 +333,11 @@ service cloud.firestore {
       }
       // ========== 👥 Clients ==========
       match /clients/{clientId} {
-        allow read, create, update: if isAuthenticated() && isInFacility(facilityId);
+        allow read, create: if isAuthenticated() && isInFacility(facilityId);
+        // BE1b-1: anyone in the facility edits a client, but only an admin
+        // lowers what they owe without a recorded payment.
+        allow update: if isAuthenticated() && isInFacility(facilityId) &&
+          (isAdmin() || isBalanceDownOnlyByPayment(facilityId, clientId));
         allow delete: if isAuthenticated() && isInFacility(facilityId) && isAdmin();
       }
       // ========== 💰 Debts ==========
@@ -312,16 +350,20 @@ service cloud.firestore {
         // the debt and may raise it), or anyone lowering amountOwed alone,
         // as a payment does (AddPaymentScreen: {amountOwed}). Never below
         // zero: a payment that settles it deletes it instead.
+        // BE1b-1: lowered by exactly a payment recorded in the same write.
         allow update: if isAuthenticated() && isInFacility(facilityId) &&
           request.resource.data.amountOwed is number && request.resource.data.amountOwed >= 0 &&
           (isAdmin() ||
             (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['amountOwed', 'updatedAt']) &&
-             request.resource.data.amountOwed < resource.data.amountOwed));
-        // E4d-1 (C4): an admin, or the same write lowers the client's
-        // balance (a repayment that settles it, a service edited down to
-        // paid). Deleting it alone would forgive the debt.
+             request.resource.data.amountOwed < resource.data.amountOwed &&
+             isDebtPaidDownBy(facilityId, debtId, resource.data.clientId,
+               resource.data.amountOwed - request.resource.data.amountOwed, false)));
+        // E4d-1 (C4): an admin, or a payment that settles it. Deleting it
+        // alone would forgive the debt. BE1b-1: "the client's balance went
+        // down" was not enough (an assistant could lower it by hand); now a
+        // payment of at least what is owed, recorded in the same write.
         allow delete: if isAuthenticated() && isInFacility(facilityId) &&
-          (isAdmin() || isLoweringClientBalance(facilityId, resource.data.clientId));
+          (isAdmin() || isDebtPaidDownBy(facilityId, debtId, resource.data.clientId, resource.data.amountOwed, true));
       }
       // ========== 🗄️ Archived Sales (read-only for clients) ==========
       match /archived_sales/{saleId} {
@@ -560,8 +602,16 @@ service cloud.firestore {
       allow read: if true;
       allow create, update, delete: if isAuthenticated() && isPlatformAdmin();
     }
+    // BE1b-1: was "anyone reads any document here, and lists them". The app
+    // reads only platform_config/settings, and before sign-in only one field
+    // of it (maxFacilitiesPerAdmin, the Register screen). Rules can't hide
+    // single fields, so: that one document, fetched by id (no listing), by
+    // anyone; any other document, a Platform Admin only. Nothing in
+    // settings is private (prices, trial length, the facility limit, the
+    // maintenance switch and message, the minimum app version).
     match /platform_config/{docId} {
-      allow read: if true;
+      allow get: if docId == 'settings' || (isAuthenticated() && isPlatformAdmin());
+      allow list: if isAuthenticated() && isPlatformAdmin();
       allow write: if isAuthenticated() && isPlatformAdmin();
     }
     match /promotions/{promoId} {
