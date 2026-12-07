@@ -4235,5 +4235,11 @@
   "home_setupStepDone": "{step}: imekamilika",
   "@home_setupStepDone": {"x-review":"draft"},
   "home_setupStepToDo": "{step}: bado",
-  "@home_setupStepToDo": {"x-review":"draft"}
+  "@home_setupStepToDo": {"x-review":"draft"},
+  "deletion_progress": "{count, plural, =0{Inafuta rekodi...} =1{Rekodi 1 imefutwa hadi sasa...} other{Rekodi {count} zimefutwa hadi sasa...}}",
+  "@deletion_progress": {"x-review":"draft"},
+  "deletion_keepOpen": "Acha programu wazi hadi imalize. Ikisimama, ianzishe tena na itaendelea pale ilipoishia.",
+  "@deletion_keepOpen": {"x-review":"draft"},
+  "deletion_stoppedPartway": "{count, plural, =1{Imesimama katikati: rekodi 1 imefutwa. Jaribu tena ili kuendelea pale ilipoishia.} other{Imesimama katikati: rekodi {count} zimefutwa. Jaribu tena ili kuendelea pale ilipoishia.}}",
+  "@deletion_stoppedPartway": {"x-review":"draft"}
 }

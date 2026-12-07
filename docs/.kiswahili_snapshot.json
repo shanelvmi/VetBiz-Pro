@@ -2116,5 +2116,8 @@
   "home_setupHide": ["Ficha","Phone Home (HUB4b): the checklist card's button that hides it for this facility on this device.","draft"],
   "home_setupMore": ["{count, plural, =1{Hatua 1 zaidi} other{Hatua {count} zaidi}}","Phone Home (HUB4b): the checklist card's last line, opening a sheet with every step.","draft"],
   "home_setupStepDone": ["{step}: imekamilika","Phone Home (HUB4b), what a screen reader says for a checklist step already done; step is the step's text.","draft"],
-  "home_setupStepToDo": ["{step}: bado","Phone Home (HUB4b), what a screen reader says for a checklist step not done yet; step is the step's text.","draft"]
+  "home_setupStepToDo": ["{step}: bado","Phone Home (HUB4b), what a screen reader says for a checklist step not done yet; step is the step's text.","draft"],
+  "deletion_progress": ["{count, plural, =0{Inafuta rekodi...} =1{Rekodi 1 imefutwa hadi sasa...} other{Rekodi {count} zimefutwa hadi sasa...}}","BE1b-3: progress dialog while a facility's data is wiped or the facility is deleted, in pieces; count is the records removed so far.","draft"],
+  "deletion_keepOpen": ["Acha programu wazi hadi imalize. Ikisimama, ianzishe tena na itaendelea pale ilipoishia.","BE1b-3: second line of the wipe / delete progress dialog.","draft"],
+  "deletion_stoppedPartway": ["{count, plural, =1{Imesimama katikati: rekodi 1 imefutwa. Jaribu tena ili kuendelea pale ilipoishia.} other{Imesimama katikati: rekodi {count} zimefutwa. Jaribu tena ili kuendelea pale ilipoishia.}}","BE1b-3: a wipe or delete stopped with a failure; nothing is reported as done. count is the records removed before it stopped.","draft"]
 }

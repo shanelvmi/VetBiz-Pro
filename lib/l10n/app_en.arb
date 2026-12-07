@@ -4235,5 +4235,11 @@
   "home_setupStepDone": "{step}: done",
   "@home_setupStepDone": {"description":"Phone Home (HUB4b), what a screen reader says for a checklist step already done; step is the step's text.","placeholders":{"step":{"type":"String"}}},
   "home_setupStepToDo": "{step}: to do",
-  "@home_setupStepToDo": {"description":"Phone Home (HUB4b), what a screen reader says for a checklist step not done yet; step is the step's text.","placeholders":{"step":{"type":"String"}}}
+  "@home_setupStepToDo": {"description":"Phone Home (HUB4b), what a screen reader says for a checklist step not done yet; step is the step's text.","placeholders":{"step":{"type":"String"}}},
+  "deletion_progress": "{count, plural, =0{Removing records...} =1{1 record removed so far...} other{{count} records removed so far...}}",
+  "@deletion_progress": {"description":"BE1b-3: progress dialog while a facility's data is wiped or the facility is deleted, in pieces; count is the records removed so far.","placeholders":{"count":{"type":"int"}}},
+  "deletion_keepOpen": "Keep the app open until this finishes. If it stops, start it again and it carries on where it stopped.",
+  "@deletion_keepOpen": {"description":"BE1b-3: second line of the wipe / delete progress dialog."},
+  "deletion_stoppedPartway": "{count, plural, =1{Stopped partway: 1 record was removed. Try again to carry on where it stopped.} other{Stopped partway: {count} records were removed. Try again to carry on where it stopped.}}",
+  "@deletion_stoppedPartway": {"description":"BE1b-3: a wipe or delete stopped with a failure; nothing is reported as done. count is the records removed before it stopped.","placeholders":{"count":{"type":"int"}}}
 }
