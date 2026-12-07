@@ -36,6 +36,9 @@ void main() {
       'lib/screens/register_screen.dart': 2,
       // createInviteCode's answer.
       'lib/services/membership_service.dart': 1,
+      // BE1b-3: a failure's error code in a wipe or delete answer
+      // ({step, code}), not a facility code.
+      'lib/services/facility_deletion_service.dart': 1,
     };
     final found = <String, int>{};
     for (final file in Directory('lib').listSync(recursive: true).whereType<File>()) {
