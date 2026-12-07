@@ -23,8 +23,7 @@ import 'package:vetbiz_pro/services/app_check_service.dart';
 //     is created - otherwise enforcement would refuse every new sign-up;
 //   - the package is the version that matches the installed FlutterFire set.
 
-const _pending3 = 'pending BE1c-1 (3)';
-const _pending4 = 'pending BE1c-1 (4)';
+const _pending5 = 'pending BE1c-1 (5)';
 
 String _read(String path) => File(path).readAsStringSync();
 
@@ -169,7 +168,7 @@ void main() {
       expect(at, greaterThan(src.indexOf('await Firebase.initializeApp(')));
       expect(at, lessThan(src.indexOf('SessionPolicy.forThisPlatform().applyAtStart()')));
       expect(at, lessThan(src.indexOf('UpdatesStore.instance.start()')));
-    }, skip: _pending3);
+    });
 
     test('the registration app gets the same activation, once, when it is created', () {
       final src = _read('lib/services/auth_service.dart').replaceAll('\r\n', '\n');
@@ -182,6 +181,6 @@ void main() {
       final created = method.substring(method.indexOf("Firebase.initializeApp(name: 'SecondaryApp'"));
       expect(created, contains(activation));
       expect(method.substring(0, method.indexOf('} catch')), isNot(contains('AppCheckService')));
-    }, skip: _pending4);
+    }, skip: _pending5);
   });
 }

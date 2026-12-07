@@ -22,6 +22,7 @@ import 'widgets/password_field_guard.dart';
 import 'widgets/facility_type_field.dart';
 import 'l10n/l10n.dart';
 
+import 'services/app_check_service.dart';
 import 'services/auth_service.dart';
 import 'services/membership_service.dart';
 import 'services/support_contact_store.dart';
@@ -73,6 +74,11 @@ void main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  // BE1c-1: App Check, before the first Auth, Firestore or Functions call so
+  // those already carry a token. Monitor only: nothing is refused until the
+  // owner enforces it in the console. Never throws, at most 3 s; without it
+  // the app works exactly as before (docs/APP_CHECK.md).
+  await AppCheckService.instance.start();
   // AUTH-1: every new launch starts at the login. Before AppEntryPoint's
   // listener and any sign-in: SESSION persistence on web, and a user left
   // from an earlier session is signed out (a reload in the same tab keeps it).
