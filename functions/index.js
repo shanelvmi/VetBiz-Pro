@@ -1312,13 +1312,39 @@ function formatTsh(amount) {
   return Math.round(amount).toLocaleString("en-US");
 }
 
+// ONE PER EVENT (BE1b-2, BACKEND_AUDIT finding 5). These used .add(), a new
+// random id each time, so a repeated event (at-least-once delivery, or a
+// retry) gave a second copy of the same notice. The id is now made from the
+// event's id, `<type>_<eventId>`, and written with create(): a repeat finds it
+// already there and stops. The content is unchanged. (The app never looks a
+// notification up by its id; the ids are opaque to it.)
+async function createNotificationOnce(facilityId, type, event, data) {
+  const ref = db
+    .collection("facilities")
+    .doc(facilityId)
+    .collection("notifications")
+    .doc(`${type}_${eventDocId(event)}`);
+  try {
+    await ref.create(data);
+  } catch (error) {
+    // 6 = ALREADY_EXISTS: this event's notification was written by an
+    // earlier delivery. Done; anything else is a real failure (retried).
+    if (error && (error.code === 6 || error.code === "already-exists")) {
+      console.log(`${ref.path} already exists; repeat of event ${event.id} ignored`);
+      return;
+    }
+    throw error;
+  }
+}
+
 exports.notifyOnPaymentReceived = onDocumentCreated(
-  "facilities/{facilityId}/payments/{paymentId}",
+  { document: "facilities/{facilityId}/payments/{paymentId}", ...RETRY },
   async (event) => {
     const { facilityId, paymentId } = event.params;
     const payment = event.data?.data();
 
     if (!payment || typeof payment.amount !== "number") return;
+    if (isTooOld(event, "notifyOnPaymentReceived")) return;
 
     // clientName isn't stored on the payment document itself (see
     // Payment.fromFirestore in the Flutter app, which looks it up
@@ -1340,69 +1366,59 @@ exports.notifyOnPaymentReceived = onDocumentCreated(
       }
     }
 
-    await db
-      .collection("facilities")
-      .doc(facilityId)
-      .collection("notifications")
-      .add({
-        type: "paymentReceived",
-        title: "Payment Received",
-        message: `From ${clientName} · Tsh ${formatTsh(payment.amount)}`,
-        relatedEntityType: "payment",
-        relatedEntityId: paymentId,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+    await createNotificationOnce(facilityId, "paymentReceived", event, {
+      type: "paymentReceived",
+      title: "Payment Received",
+      message: `From ${clientName} · Tsh ${formatTsh(payment.amount)}`,
+      relatedEntityType: "payment",
+      relatedEntityId: paymentId,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
   }
 );
 
 exports.notifyOnServiceRecorded = onDocumentCreated(
-  "facilities/{facilityId}/services/{serviceId}",
+  { document: "facilities/{facilityId}/services/{serviceId}", ...RETRY },
   async (event) => {
     const { facilityId, serviceId } = event.params;
     const service = event.data?.data();
 
     if (!service) return;
+    if (isTooOld(event, "notifyOnServiceRecorded")) return;
 
     const clientName = service.clientName || "a client";
     const serviceName = service.name || "Service";
 
-    await db
-      .collection("facilities")
-      .doc(facilityId)
-      .collection("notifications")
-      .add({
-        type: "serviceRecorded",
-        title: "Service Recorded",
-        message: `Client: ${clientName} · ${serviceName}`,
-        relatedEntityType: "service",
-        relatedEntityId: serviceId,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+    await createNotificationOnce(facilityId, "serviceRecorded", event, {
+      type: "serviceRecorded",
+      title: "Service Recorded",
+      message: `Client: ${clientName} · ${serviceName}`,
+      relatedEntityType: "service",
+      relatedEntityId: serviceId,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
   }
 );
 
 exports.notifyOnNewClient = onDocumentCreated(
-  "facilities/{facilityId}/clients/{clientId}",
+  { document: "facilities/{facilityId}/clients/{clientId}", ...RETRY },
   async (event) => {
     const { facilityId, clientId } = event.params;
     const client = event.data?.data();
 
     if (!client || !client.name) return;
+    if (isTooOld(event, "notifyOnNewClient")) return;
 
     const phonePart = client.phone ? ` · ${client.phone}` : "";
 
-    await db
-      .collection("facilities")
-      .doc(facilityId)
-      .collection("notifications")
-      .add({
-        type: "newClient",
-        title: "New Client Added",
-        message: `${client.name}${phonePart}`,
-        relatedEntityType: "client",
-        relatedEntityId: clientId,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+    await createNotificationOnce(facilityId, "newClient", event, {
+      type: "newClient",
+      title: "New Client Added",
+      message: `${client.name}${phonePart}`,
+      relatedEntityType: "client",
+      relatedEntityId: clientId,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
   }
 );
 
@@ -1478,12 +1494,13 @@ const STATUS_NOTIFICATION_INFO = {
 };
 
 exports.notifyOnProductStatusChange = onDocumentUpdated(
-  "facilities/{facilityId}/products/{productId}",
+  { document: "facilities/{facilityId}/products/{productId}", ...RETRY },
   async (event) => {
     const { facilityId, productId } = event.params;
     const before = event.data?.before?.data();
     const after = event.data?.after?.data();
     if (!before || !after) return;
+    if (isTooOld(event, "notifyOnProductStatusChange")) return;
 
     const beforeStatus = computeProductStatus(before);
     const afterStatus = computeProductStatus(after);
@@ -1521,12 +1538,9 @@ exports.notifyOnProductStatusChange = onDocumentUpdated(
 
     if (writes.length === 0) return;
 
-    const notificationsRef = db
-      .collection("facilities")
-      .doc(facilityId)
-      .collection("notifications");
-
-    await Promise.all(writes.map((n) => notificationsRef.add(n)));
+    // One event can give two notices of different types (a status and a
+    // restock), so the type keeps their ids apart.
+    await Promise.all(writes.map((n) => createNotificationOnce(facilityId, n.type, event, n)));
   }
 );
 

@@ -273,7 +273,7 @@ test("transactions: a type that counts nowhere writes nothing, not even a marker
 const SUMMARY_TRIGGERS = ["updateDailySalesSummary", "updateDailyCollections", "updateDailyServiceSummary", "updateDailyTransactionSummary"];
 const NOTIFY_TRIGGERS = ["notifyOnPaymentReceived", "notifyOnServiceRecorded", "notifyOnNewClient", "notifyOnProductStatusChange"];
 
-test.skip("retry is on for the four summary and four notification triggers", () => {
+test("retry is on for the four summary and four notification triggers", () => {
   for (const name of [...SUMMARY_TRIGGERS, ...NOTIFY_TRIGGERS]) {
     assert.strictEqual(exported[name].__endpoint.eventTrigger.retry, true, `${name}: retry`);
   }
@@ -281,7 +281,7 @@ test.skip("retry is on for the four summary and four notification triggers", () 
   assert.strictEqual(exported.syncFacilityDetailsOnWrite.__endpoint.eventTrigger.retry, false, "syncFacilityDetailsOnWrite is unchanged");
 });
 
-test.skip("an event older than the retry limit is dropped, not handled (a poison event stops)", async () => {
+test("an event older than the retry limit is dropped, not handled (a poison event stops)", async () => {
   fresh();
   const old = new Date(Date.now() - 7 * 3600 * 1000).toISOString();
   await exported.updateDailySalesSummary.run(written("old", salesParams, null, SALE, old));
@@ -300,7 +300,7 @@ const stripTime = (n) => {
   return rest;
 };
 
-test.skip("payment notification: same content, one document for a repeated event", async () => {
+test("payment notification: same content, one document for a repeated event", async () => {
   fresh();
   db.seed("facilities/F1/clients", "C1", { name: "Juma" });
   const e = created("evP", payParams, PAYMENT);
@@ -314,7 +314,7 @@ test.skip("payment notification: same content, one document for a repeated event
   });
 });
 
-test.skip("service notification: one per event", async () => {
+test("service notification: one per event", async () => {
   fresh();
   const s = { clientName: "Neema", name: "Vaccination" };
   await exported.notifyOnServiceRecorded.run(created("evS", svcParams, s));
@@ -327,7 +327,7 @@ test.skip("service notification: one per event", async () => {
   });
 });
 
-test.skip("new-client notification: one per event; a second client is a second notification", async () => {
+test("new-client notification: one per event; a second client is a second notification", async () => {
   fresh();
   const c = { name: "Asha", phone: "0712" };
   await exported.notifyOnNewClient.run(created("evC", { facilityId: "F1", clientId: "C1" }, c));
@@ -341,7 +341,7 @@ test.skip("new-client notification: one per event; a second client is a second n
   assert.strictEqual(list[1].message, "Baraka");
 });
 
-test.skip("product notifications: status and restock, each once for a repeated event", async () => {
+test("product notifications: status and restock, each once for a repeated event", async () => {
   fresh();
   const before = { name: "Dewormer", stockQty: 20, sellableQty: 10 };
   const after = { name: "Dewormer", stockQty: 3, sellableQty: 1 }; // low stock, and the shelf needs 2 from the store
