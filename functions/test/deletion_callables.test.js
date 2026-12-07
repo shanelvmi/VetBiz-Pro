@@ -63,7 +63,7 @@ describe("BE1b-3: through index.js", () => {
     assert.equal(count(index.db, fpath("sales")), 3);
   });
 
-  test("deleteFacility: a Platform Admin only", { skip: "BE1b-3: the 2nd-gen callable comes in a later commit" }, async () => {
+  test("deleteFacility: a Platform Admin only", async () => {
     index.reset();
     seedFacility(index.db, { sales: 3 });
     await assert.rejects(call("deleteFacility", "owner"), (e) => e.code === "permission-denied");

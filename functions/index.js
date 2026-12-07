@@ -895,136 +895,7 @@ exports.checkSubscriptionExpiry = onSchedule(
   }
 });
 
-/**
- * Delete Facility - a Platform Admin action, not a facility-admin one.
- * Deletes every business record for the facility AND the facility
- * document itself, removes the facility's reference from every user who
- * has it (not just the caller - any admin or assistant assigned to this
- * facility), and deletes the facility's logo from Storage if it has one.
- *
- * Now uses a single recursiveDelete on the facility document itself
- * rather than looping through a manually maintained subcollection list -
- * that list previously missed trash_products, trash_clients,
- * trash_services, trash_sales, and payment_submissions (all real
- * subcollections, confirmed against firestore.rules), which would have
- * silently survived this function untouched. recursiveDelete on the
- * whole document closes that gap completely, and stays complete even if
- * a new subcollection is added later and nobody remembers to update a
- * list for it.
- *
- * This is what a manual Firestore deletion can't safely do on its own:
- * a client can delete the facility document, but it can't reach into
- * every other user's document to clean up their reference to it, and it
- * can't recursively delete subcollections without reading and deleting
- * every document one by one. Restricted to Platform Admins - this is
- * irreversible and affects accounts beyond the caller's own, so it's a
- * platform-level action, not something a facility admin should be able
- * to trigger themselves. See deleteOwnFacility below for the
- * facility-admin equivalent, which additionally blocks on assigned
- * assistants - a restriction that doesn't apply here, since a Platform
- * Admin cleaning up a facility isn't blocked by staff still being
- * assigned to it.
- */
-exports.deleteFacility = functions.https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError(
-      "unauthenticated",
-      "You must be signed in to do this."
-    );
-  }
-
-  const facilityId = data && data.facilityId;
-  if (!facilityId || typeof facilityId !== "string") {
-    throw new functions.https.HttpsError(
-      "invalid-argument",
-      "facilityId is required."
-    );
-  }
-
-  // Only a Platform Admin can do this - checked directly here since
-  // this bypasses Firestore rules entirely (Admin SDK), same reasoning
-  // as wipeFacilityData's own check above.
-  const platformAdminDoc = await db.collection("platform_admins").doc(context.auth.uid).get();
-  if (!platformAdminDoc.exists) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Only a Platform Admin can delete a facility."
-    );
-  }
-
-  const facilityRef = db.collection("facilities").doc(facilityId);
-  const facilityDoc = await facilityRef.get();
-  if (!facilityDoc.exists) {
-    throw new functions.https.HttpsError(
-      "not-found",
-      "This facility no longer exists."
-    );
-  }
-
-  // Everything past this point is wrapped in one try/catch - any
-  // unexpected error (a permissions issue, a malformed record, anything
-  // not already an HttpsError above) now surfaces its real message to
-  // the client instead of falling through to Firebase's generic
-  // "internal" error, which hides the actual cause entirely. The real
-  // message is also always in the Cloud Functions logs regardless -
-  // Firebase Console -> Functions -> Logs, or `firebase functions:log`
-  // - but this makes the common case visible without needing to go
-  // looking for it.
-  try {
-    // The facility's logo isn't touched by deleting the Firestore
-    // document - cleaned up here explicitly so it doesn't become an
-    // orphaned file in Storage. Not every facility has one, so a
-    // missing-file error here is expected and fine, not a real failure.
-    try {
-      await admin.storage().bucket().file(`facility_logos/${facilityId}.png`).delete();
-    } catch (storageError) {
-      // No logo existed for this facility - nothing to clean up.
-    }
-
-    // Remove this facility from every user who has it - not just the
-    // caller. An assistant (or another admin) left with a reference to
-    // a now-deleted facility is exactly the dangling-reference problem
-    // a manual Firestore deletion can't fix on its own.
-    const affectedUsers = await db
-      .collection("users")
-      .where("facilityIds", "array-contains", facilityId)
-      .get();
-
-    if (!affectedUsers.empty) {
-      const batch = db.batch();
-      affectedUsers.forEach((userDoc) => {
-        const userData = userDoc.data();
-        const remainingFacilities = (userData.facilities || []).filter(
-          (f) => f && f.facilityId !== facilityId
-        );
-        const remainingFacilityIds = (userData.facilityIds || []).filter(
-          (id) => id !== facilityId
-        );
-        batch.update(userDoc.ref, {
-          facilities: remainingFacilities,
-          facilityIds: remainingFacilityIds,
-        });
-      });
-      await batch.commit();
-    }
-
-    // Recursively deletes the facility document AND every subcollection
-    // beneath it in one call - replaces the previous manual loop through
-    // a hardcoded subcollection list (which missed several real
-    // subcollections - see the comment above this function) with
-    // something that's inherently complete, not dependent on a list
-    // staying accurate over time.
-    await admin.firestore().recursiveDelete(facilityRef);
-
-    return { success: true, usersUpdated: affectedUsers.size };
-  } catch (error) {
-    console.error(`deleteFacility failed for ${facilityId}:`, error);
-    throw new functions.https.HttpsError(
-      "internal",
-      `Could not delete this facility: ${error.message || error}`
-    );
-  }
-});
+// deleteFacility: see "WIPE AND DELETE" further down (BE1b-3).
 
 /**
  * Delete Own Facility - a facility Admin deleting a facility they
@@ -1697,4 +1568,38 @@ exports.wipeFacilityData = onCall(DELETION_OPTIONS, async (request) => {
   }
 
   return facilityDeletion.wipe(facilityId, caller);
+});
+
+/**
+ * Delete Facility - a Platform Admin action, not a facility-admin one.
+ * Deletes everything of the facility (every subcollection, its invite
+ * codes, its logo, product pictures and payment proofs) and the facility
+ * document itself, and removes the facility from every user who has it
+ * (not just the caller - any admin or assistant assigned to it).
+ *
+ * A client can delete the facility document, but it can't reach into every
+ * other user's document to clean up their reference to it. Restricted to
+ * Platform Admins - this is irreversible and affects accounts beyond the
+ * caller's own. See deleteOwnFacility for the facility-admin equivalent,
+ * which additionally blocks on assigned assistants - a restriction that
+ * doesn't apply here, since a Platform Admin cleaning up a facility isn't
+ * blocked by staff still being assigned to it.
+ */
+exports.deleteFacility = onCall(DELETION_OPTIONS, async (request) => {
+  const caller = signedIn(request);
+  const facilityId = facilityIdOf(request);
+
+  // Only a Platform Admin can do this - checked directly here since this
+  // bypasses Firestore rules entirely (Admin SDK).
+  const platformAdminDoc = await db.collection("platform_admins").doc(caller.uid).get();
+  if (!platformAdminDoc.exists) {
+    throw new HttpsError("permission-denied", "Only a Platform Admin can delete a facility.");
+  }
+
+  const facilityDoc = await db.collection("facilities").doc(facilityId).get();
+  if (!facilityDoc.exists) {
+    throw new HttpsError("not-found", "This facility no longer exists.");
+  }
+
+  return facilityDeletion.remove(facilityId, caller);
 });
