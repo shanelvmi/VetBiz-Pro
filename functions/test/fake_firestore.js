@@ -7,6 +7,12 @@
 // changed by someone else before it commits is run again, as in production).
 // That last part is what lets the tests prove an invite can't be redeemed twice
 // by two people at the same moment.
+//
+// BE1b-3 added what the resumable deletes and the paged daily jobs need: a
+// real limit(), orderBy() and startAfter(), sum() aggregations,
+// listCollections(), recursiveDelete(), update() with "a.b" paths,
+// FieldValue.delete(), batches that commit all or nothing, and switches that
+// make reads or commits fail.
 
 class FakeTimestamp {
   constructor(date) {
@@ -18,6 +24,9 @@ class FakeTimestamp {
   toDate() {
     return this._date;
   }
+  toMillis() {
+    return this._date.getTime();
+  }
 }
 
 const FieldValue = {
@@ -25,7 +34,18 @@ const FieldValue = {
   arrayUnion: (...items) => ({ __sentinel: "arrayUnion", items }),
   // BE1b-2: the summary triggers add with increment().
   increment: (n) => ({ __sentinel: "increment", n }),
+  // BE1b-3: the deletion jobs clear deletionState.
+  delete: () => ({ __sentinel: "delete" }),
 };
+
+// BE1b-3: recordDailySnapshots totals debts with a sum() aggregation.
+const AggregateField = {
+  sum: (field) => ({ __aggregate: "sum", field }),
+  count: () => ({ __aggregate: "count" }),
+};
+
+// Ordering by document id, as Firestore does when no orderBy is given.
+const FieldPath = { documentId: () => "__name__" };
 
 class HttpsError extends Error {
   constructor(code, message) {
@@ -36,19 +56,37 @@ class HttpsError extends Error {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-function resolve(existing, patch, now) {
-  const out = { ...existing };
+function resolveOne(out, key, value, now) {
+  if (value && value.__sentinel === "delete") {
+    delete out[key];
+  } else if (value && value.__sentinel === "serverTimestamp") {
+    out[key] = new FakeTimestamp(now());
+  } else if (value && value.__sentinel === "arrayUnion") {
+    const list = Array.isArray(out[key]) ? [...out[key]] : [];
+    for (const item of value.items) if (!list.some((x) => same(x, item))) list.push(item);
+    out[key] = list;
+  } else if (value && value.__sentinel === "increment") {
+    out[key] = (typeof out[key] === "number" ? out[key] : 0) + value.n;
+  } else {
+    out[key] = clone(value);
+  }
+}
+
+// [dotted]: update() reads "a.b.c" as a path into nested maps (BE1b-3: the
+// deletion jobs count per collection that way); set() takes it as it is.
+function resolve(existing, patch, now, dotted = false) {
+  const out = clone(existing || {});
   for (const [key, value] of Object.entries(patch)) {
-    if (value && value.__sentinel === "serverTimestamp") {
-      out[key] = new FakeTimestamp(now());
-    } else if (value && value.__sentinel === "arrayUnion") {
-      const list = Array.isArray(out[key]) ? [...out[key]] : [];
-      for (const item of value.items) if (!list.some((x) => same(x, item))) list.push(item);
-      out[key] = list;
-    } else if (value && value.__sentinel === "increment") {
-      out[key] = (typeof out[key] === "number" ? out[key] : 0) + value.n;
+    if (dotted && key.includes(".")) {
+      const parts = key.split(".");
+      let node = out;
+      for (const part of parts.slice(0, -1)) {
+        if (!node[part] || typeof node[part] !== "object" || node[part] instanceof FakeTimestamp) node[part] = {};
+        node = node[part];
+      }
+      resolveOne(node, parts[parts.length - 1], value, now);
     } else {
-      out[key] = value;
+      resolveOne(out, key, value, now);
     }
   }
   return out;
@@ -60,6 +98,8 @@ class FakeDb {
     this.nextId = 1;
     this.clock = () => new Date();
     this.failWrites = null; // (path) => boolean
+    this.failReads = null; // (collection path) => boolean
+    this.failCommit = null; // (number of writes) => throws to refuse a batch
   }
 
   seed(collection, id, data) {
@@ -84,15 +124,31 @@ class FakeDb {
     return new FakeCollection(this, name);
   }
 
+  // BE1b-3: what the Admin SDK's recursiveDelete does - the document or
+  // collection at [ref] and everything below it.
+  async recursiveDelete(ref) {
+    const path = ref.path;
+    for (const k of [...this.docs.keys()]) if (k === path || k.startsWith(`${path}/`)) this.docs.delete(k);
+  }
+
+  // All or nothing, like a real commit (BE1b-3: a failed chunk of a wipe
+  // must neither delete part of it nor count it).
   batch() {
     const ops = [];
     return {
-      set: (ref, data, opts) => ops.push(() => ref.set(data, opts)),
-      create: (ref, data) => ops.push(() => ref.create(data)),
-      update: (ref, patch) => ops.push(() => ref.update(patch)),
-      delete: (ref) => ops.push(() => ref.delete()),
+      set: (ref, data, opts) => ops.push(() => ref._setSync(data, opts)),
+      create: (ref, data) => ops.push(() => ref._createSync(data)),
+      update: (ref, patch) => ops.push(() => ref._updateSync(patch)),
+      delete: (ref) => ops.push(() => ref._deleteSync()),
       commit: async () => {
-        for (const op of ops) await op();
+        if (this.failCommit) this.failCommit(ops.length);
+        const backup = new Map(this.docs);
+        try {
+          for (const op of ops) op();
+        } catch (error) {
+          this.docs = backup;
+          throw error;
+        }
       },
     };
   }
@@ -143,7 +199,17 @@ class FakeCollection {
   constructor(db, name) {
     this.db = db;
     this.name = name;
+    this.path = name;
+    this.id = name.slice(name.lastIndexOf("/") + 1);
     this.filters = [];
+    this.order = null; // { field, dir }
+    this.max = null;
+    this.after = null;
+  }
+  _copy(changes) {
+    const q = new FakeCollection(this.db, this.name);
+    Object.assign(q, { filters: this.filters, order: this.order, max: this.max, after: this.after }, changes);
+    return q;
   }
   doc(id) {
     return new FakeDocRef(this.db, this.name, id || `auto${this.db.nextId++}`);
@@ -154,40 +220,68 @@ class FakeCollection {
     return ref;
   }
   where(field, op, value) {
-    const q = new FakeCollection(this.db, this.name);
-    q.filters = [...this.filters, { field, op, value }];
-    return q;
+    return this._copy({ filters: [...this.filters, { field, op, value }] });
   }
-  orderBy() {
-    return this;
+  orderBy(field, dir = "asc") {
+    return this._copy({ order: { field, dir } });
+  }
+  // BE1b-3: a real limit (it used to return every match), so the chunked
+  // deletes and paged reads are tested as they run.
+  limit(n) {
+    return this._copy({ max: n });
+  }
+  // A document snapshot: continue after it, in the query's order.
+  startAfter(snapshot) {
+    return this._copy({ after: snapshot });
   }
   count() {
     return {
       get: async () => {
-        const { size } = await this.get();
+        const { size } = await this._copy({ max: null }).get();
         return { data: () => ({ count: size }) };
       },
     };
   }
-  // The fake returns every match; enough for the "is anyone left?" checks.
-  limit() {
-    return this;
+  aggregate(spec) {
+    return {
+      get: async () => {
+        const { docs } = await this._copy({ max: null }).get();
+        const out = {};
+        for (const [key, a] of Object.entries(spec)) {
+          if (a.__aggregate === "count") out[key] = docs.length;
+          // sum() skips values that aren't numbers, as Firestore does.
+          else out[key] = docs.reduce((t, d) => (typeof d.data()[a.field] === "number" ? t + d.data()[a.field] : t), 0);
+        }
+        return { data: () => out };
+      },
+    };
   }
   async get() {
-    const docs = this.db
-      .all(this.name)
-      .map((id) => new FakeDocRef(this.db, this.name, id))
-      .filter((ref) => {
-        const data = this.db.read(this.name, ref.id);
-        return this.filters.every(({ field, op, value }) => {
-          const v = data[field];
-          if (op === "==") return value === null ? v === null : v === value;
-          if (op === "array-contains") return Array.isArray(v) && v.includes(value);
-          if (op === "<") return v !== undefined && comparable(v) < comparable(value);
-          throw new Error(`fake: unsupported operator ${op}`);
-        });
-      })
-      .map((ref) => ref.snapshot());
+    if (this.db.failReads && this.db.failReads(this.name)) throw new Error("fake: read refused");
+    let ids = this.db.all(this.name).filter((id) => {
+      const data = this.db.read(this.name, id);
+      return this.filters.every(({ field, op, value }) => {
+        const v = data[field];
+        if (op === "==") return value === null ? v === null : v === value;
+        if (op === "array-contains") return Array.isArray(v) && v.includes(value);
+        if (op === "<") return v !== undefined && comparable(v) < comparable(value);
+        throw new Error(`fake: unsupported operator ${op}`);
+      });
+    });
+    const field = this.order ? this.order.field : "__name__";
+    const sign = this.order && this.order.dir === "desc" ? -1 : 1;
+    const valueOf = (data, id) => (field === "__name__" ? id : comparable(data[field]));
+    const cmpKeys = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) * sign || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
+    const keyOf = (id) => [valueOf(this.db.read(this.name, id), id), id];
+    // Like Firestore, ordering on a field leaves out documents without it.
+    if (field !== "__name__") ids = ids.filter((id) => this.db.read(this.name, id)[field] !== undefined);
+    ids.sort((a, b) => cmpKeys(keyOf(a), keyOf(b)));
+    if (this.after) {
+      const afterKey = [valueOf(this.after.data() || {}, this.after.id), this.after.id];
+      ids = ids.filter((id) => cmpKeys(keyOf(id), afterKey) > 0);
+    }
+    if (this.max != null) ids = ids.slice(0, this.max);
+    const docs = ids.map((id) => new FakeDocRef(this.db, this.name, id).snapshot());
     return { docs, empty: docs.length === 0, size: docs.length, forEach: (fn) => docs.forEach(fn) };
   }
 }
@@ -202,6 +296,14 @@ class FakeDocRef {
   // A document's own subcollection, e.g. facilities/F1/notifications.
   collection(name) {
     return new FakeCollection(this.db, `${this.path}/${name}`);
+  }
+  // BE1b-3: the subcollections that hold any document at any depth, as
+  // Firestore lists them (a collection exists while something is under it).
+  async listCollections() {
+    const prefix = `${this.path}/`;
+    const names = new Set();
+    for (const k of this.db.docs.keys()) if (k.startsWith(prefix)) names.add(k.slice(prefix.length).split("/")[0]);
+    return [...names].sort().map((n) => this.collection(n));
   }
   snapshot() {
     const data = this.db.read(this.parent, this.id);
@@ -234,7 +336,7 @@ class FakeDocRef {
   _updateSync(patch) {
     const prev = this.db.docs.get(this.path);
     if (!prev) throw Object.assign(new Error("NOT_FOUND"), { code: 5 });
-    this._write(resolve(prev.data, patch, this.db.clock));
+    this._write(resolve(prev.data, patch, this.db.clock, true));
   }
   _deleteSync() {
     if (this.db.failWrites && this.db.failWrites(this.path)) throw new Error("fake: write refused");
@@ -271,4 +373,4 @@ function clone(value) {
   return value;
 }
 
-module.exports = { FakeDb, FakeTimestamp, FieldValue, HttpsError };
+module.exports = { FakeDb, FakeTimestamp, FieldValue, HttpsError, AggregateField, FieldPath };
