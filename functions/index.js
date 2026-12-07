@@ -91,49 +91,103 @@ exports.archiveOldSales = onSchedule("every 24 hours", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// COUNTED ONCE (BE1b-2, BACKEND_AUDIT finding 2). Firestore delivers an event
+// at least once ("a single event may result in multiple function
+// invocations"), and with retry on, a failed event is delivered again. The
+// summaries below ADD, so a repeat used to count a sale twice. Now each one
+// runs in a transaction that first looks for a marker named by the event's
+// id, facilities/{facilityId}/_processedEvents/{eventId}, and creates it in
+// the same commit as the increments: "handled" and "counted" can't come
+// apart. A repeat finds the marker and stops. A failed run commits nothing,
+// marker included, so the retry counts it once.
+//
+// Why event.id: Eventarc's docs say to use the event ID as the idempotency
+// key, and by the CloudEvents spec two events with the same source and id
+// ARE the same event. A Firestore trigger's source is the database, so the
+// id alone names the event.
+//
+// Markers are server-only (no rule matches _processedEvents, so the app can
+// neither read nor write them) and are removed after
+// PROCESSED_EVENT_RETENTION_DAYS by purgeOldTrash, long after the 24 h retry
+// window has closed.
+//
+// END CONDITION. With retry on, an event that always fails (a poison event)
+// would be retried for 24 hours, every 10 to 600 seconds. An event older than
+// MAX_EVENT_AGE_MS is logged and dropped instead: hours of retries is enough
+// for any outage, and the log line names the event for the consistency check.
+// ---------------------------------------------------------------------------
+
+const { dayKeyEAT } = require("./day_key");
+
+const PROCESSED_EVENTS = "_processedEvents";
+const PROCESSED_EVENT_RETENTION_DAYS = 7;
+const MAX_EVENT_AGE_MS = 6 * 60 * 60 * 1000;
+
+// Retry a failed event (see above), for the triggers that are safe to repeat.
+const RETRY = { retry: true };
+
+// A document id can't hold "/"; event ids don't, but a marker must never
+// land on another path because one did.
+function eventDocId(event) {
+  return String(event.id).replace(/\//g, "_");
+}
+
+function isTooOld(event, triggerName) {
+  const at = Date.parse(event.time);
+  if (!Number.isFinite(at) || Date.now() - at <= MAX_EVENT_AGE_MS) return false;
+  console.error(`${triggerName}: dropped event ${event.id} from ${event.time} (older than the retry limit)`, event.params);
+  return true;
+}
+
+// Runs [plan] once per event. [plan](tx) may read with tx.get (it runs after
+// the marker read and before any write, as a transaction requires) and
+// returns the writes as [{ ref, data }], each applied as set(merge). No
+// writes: nothing to count, so no marker either.
+async function applyOncePerEvent(facilityId, event, triggerName, plan) {
+  if (isTooOld(event, triggerName)) return;
+  const markerRef = db
+    .collection("facilities")
+    .doc(facilityId)
+    .collection(PROCESSED_EVENTS)
+    .doc(eventDocId(event));
+  await db.runTransaction(async (tx) => {
+    const seen = await tx.get(markerRef);
+    if (seen.exists) {
+      console.log(`${triggerName}: event ${event.id} was already counted; repeat ignored`);
+      return;
+    }
+    const writes = await plan(tx);
+    if (writes.length === 0) return;
+    tx.create(markerRef, {
+      trigger: triggerName,
+      eventTime: event.time || null,
+      processedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    for (const { ref, data } of writes) tx.set(ref, data, { merge: true });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Precomputed daily summaries: keeps one small aggregate doc per
 // facility/day (facilities/{facilityId}/dailySummaries/{YYYY-MM-DD}) updated
 // incrementally on every sale write. Dashboards/reports can then read a
 // handful of summary docs for a date range instead of scanning every raw
 // sale - see lib/services/sales_summary_service.dart on the app side.
+//
+// The day is the East Africa day (dayKeyEAT), BE1b-2.
 // ---------------------------------------------------------------------------
 
 function dayKeyFor(saleData) {
   if (!saleData || !saleData.timestamp) return null;
-  const date = saleData.timestamp.toDate();
-  return date.toISOString().slice(0, 10); // YYYY-MM-DD (UTC)
+  return dayKeyEAT(saleData.timestamp);
 }
 
 exports.updateDailySalesSummary = onDocumentWritten(
-  "facilities/{facilityId}/sales/{saleId}",
+  { document: "facilities/{facilityId}/sales/{saleId}", ...RETRY },
   async (event) => {
     const { facilityId, saleId } = event.params;
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.exists ? event.data.after.data() : null;
-
-    // A sale disappearing from `sales` happens for two different reasons:
-    // a genuine delete, or archiveOldSales relocating it to
-    // `archived_sales`. Only the first should reverse its contribution to
-    // dailySummaries - an archived sale still fully exists, just
-    // elsewhere, and its revenue should stay counted. Because
-    // archiveOldSales writes both the archive copy and the delete in one
-    // atomic batch, by the time this trigger runs for the delete, the
-    // archived_sales doc (same ID) is reliably already there if this was
-    // an archive rather than a real deletion.
-    if (before && !after) {
-      const archivedDoc = await db
-        .collection("facilities")
-        .doc(facilityId)
-        .collection("archived_sales")
-        .doc(saleId)
-        .get();
-      if (archivedDoc.exists) {
-        return; // archived, not deleted - leave dailySummaries untouched
-      }
-    }
-
-    const beforeDay = dayKeyFor(before);
-    const afterDay = dayKeyFor(after);
 
     const summaryRef = (day) =>
       db
@@ -142,37 +196,62 @@ exports.updateDailySalesSummary = onDocumentWritten(
         .collection("dailySummaries")
         .doc(day);
 
-    // Reverse the old contribution (covers both update and delete).
-    if (before && beforeDay) {
-      await summaryRef(beforeDay).set(
-        {
-          totalAmount: admin.firestore.FieldValue.increment(-(before.totalAmount || 0)),
-          totalPaid: admin.firestore.FieldValue.increment(-(before.totalPaid || 0)),
-          totalProfit: admin.firestore.FieldValue.increment(-(before.totalProfit || 0)),
-          totalRealizedProfit: admin.firestore.FieldValue.increment(-(before.realizedProfit || 0)),
-          totalUnrealizedProfit: admin.firestore.FieldValue.increment(-(before.unrealizedProfit || 0)),
-          saleCount: admin.firestore.FieldValue.increment(-1),
-        },
-        { merge: true }
-      );
-    }
+    await applyOncePerEvent(facilityId, event, "updateDailySalesSummary", async (tx) => {
+      // A sale disappearing from `sales` happens for two different reasons:
+      // a genuine delete, or archiveOldSales relocating it to
+      // `archived_sales`. Only the first should reverse its contribution to
+      // dailySummaries - an archived sale still fully exists, just
+      // elsewhere, and its revenue should stay counted. Because
+      // archiveOldSales writes both the archive copy and the delete in one
+      // atomic batch, by the time this trigger runs for the delete, the
+      // archived_sales doc (same ID) is reliably already there if this was
+      // an archive rather than a real deletion.
+      if (before && !after) {
+        const archivedDoc = await tx.get(
+          db.collection("facilities").doc(facilityId).collection("archived_sales").doc(saleId)
+        );
+        if (archivedDoc.exists) {
+          return []; // archived, not deleted - leave dailySummaries untouched
+        }
+      }
 
-    // Apply the new contribution (covers both create and update).
-    if (after && afterDay) {
-      await summaryRef(afterDay).set(
-        {
-          totalAmount: admin.firestore.FieldValue.increment(after.totalAmount || 0),
-          totalPaid: admin.firestore.FieldValue.increment(after.totalPaid || 0),
-          totalProfit: admin.firestore.FieldValue.increment(after.totalProfit || 0),
-          totalRealizedProfit: admin.firestore.FieldValue.increment(after.realizedProfit || 0),
-          totalUnrealizedProfit: admin.firestore.FieldValue.increment(after.unrealizedProfit || 0),
-          saleCount: admin.firestore.FieldValue.increment(1),
-          facilityId,
-          date: afterDay,
-        },
-        { merge: true }
-      );
-    }
+      const beforeDay = dayKeyFor(before);
+      const afterDay = dayKeyFor(after);
+      const writes = [];
+
+      // Reverse the old contribution (covers both update and delete).
+      if (before && beforeDay) {
+        writes.push({
+          ref: summaryRef(beforeDay),
+          data: {
+            totalAmount: admin.firestore.FieldValue.increment(-(before.totalAmount || 0)),
+            totalPaid: admin.firestore.FieldValue.increment(-(before.totalPaid || 0)),
+            totalProfit: admin.firestore.FieldValue.increment(-(before.totalProfit || 0)),
+            totalRealizedProfit: admin.firestore.FieldValue.increment(-(before.realizedProfit || 0)),
+            totalUnrealizedProfit: admin.firestore.FieldValue.increment(-(before.unrealizedProfit || 0)),
+            saleCount: admin.firestore.FieldValue.increment(-1),
+          },
+        });
+      }
+
+      // Apply the new contribution (covers both create and update).
+      if (after && afterDay) {
+        writes.push({
+          ref: summaryRef(afterDay),
+          data: {
+            totalAmount: admin.firestore.FieldValue.increment(after.totalAmount || 0),
+            totalPaid: admin.firestore.FieldValue.increment(after.totalPaid || 0),
+            totalProfit: admin.firestore.FieldValue.increment(after.totalProfit || 0),
+            totalRealizedProfit: admin.firestore.FieldValue.increment(after.realizedProfit || 0),
+            totalUnrealizedProfit: admin.firestore.FieldValue.increment(after.unrealizedProfit || 0),
+            saleCount: admin.firestore.FieldValue.increment(1),
+            facilityId,
+            date: afterDay,
+          },
+        });
+      }
+      return writes;
+    });
   }
 );
 
@@ -193,7 +272,7 @@ exports.updateDailySalesSummary = onDocumentWritten(
 // ---------------------------------------------------------------------------
 
 exports.updateDailyCollections = onDocumentCreated(
-  "facilities/{facilityId}/payments/{paymentId}",
+  { document: "facilities/{facilityId}/payments/{paymentId}", ...RETRY },
   async (event) => {
     const { facilityId } = event.params;
     const payment = event.data?.data();
@@ -202,7 +281,7 @@ exports.updateDailyCollections = onDocumentCreated(
       return;
     }
 
-    const dayKey = payment.timestamp.toDate().toISOString().slice(0, 10);
+    const dayKey = dayKeyEAT(payment.timestamp);
 
     const collectionRef = db
       .collection("facilities")
@@ -210,15 +289,17 @@ exports.updateDailyCollections = onDocumentCreated(
       .collection("dailyCollections")
       .doc(dayKey);
 
-    await collectionRef.set(
+    await applyOncePerEvent(facilityId, event, "updateDailyCollections", async () => [
       {
-        totalCollected: admin.firestore.FieldValue.increment(payment.amount),
-        paymentCount: admin.firestore.FieldValue.increment(1),
-        facilityId,
-        date: dayKey,
+        ref: collectionRef,
+        data: {
+          totalCollected: admin.firestore.FieldValue.increment(payment.amount),
+          paymentCount: admin.firestore.FieldValue.increment(1),
+          facilityId,
+          date: dayKey,
+        },
       },
-      { merge: true }
-    );
+    ]);
   }
 );
 

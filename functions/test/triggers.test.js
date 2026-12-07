@@ -77,7 +77,7 @@ const SALE = { totalAmount: 1000, totalPaid: 600, totalProfit: 300, realizedProf
 const salesParams = { facilityId: "F1", saleId: "S1" };
 const saleDay = "facilities/F1/dailySummaries/2026-03-02"; // 01:00 EAT on the 2nd
 
-test.skip("sales: one delivery adds the sale once, filed by the East Africa day", async () => {
+test("sales: one delivery adds the sale once, filed by the East Africa day", async () => {
   fresh();
   await exported.updateDailySalesSummary.run(written("e1", salesParams, null, SALE));
   assert.deepStrictEqual(doc(saleDay), {
@@ -88,7 +88,7 @@ test.skip("sales: one delivery adds the sale once, filed by the East Africa day"
   assert.deepStrictEqual(markers(), ["e1"]);
 });
 
-test.skip("sales: the same event delivered twice gives the same totals", async () => {
+test("sales: the same event delivered twice gives the same totals", async () => {
   fresh();
   const e = written("e1", salesParams, null, SALE);
   await exported.updateDailySalesSummary.run(e);
@@ -98,7 +98,7 @@ test.skip("sales: the same event delivered twice gives the same totals", async (
   assert.deepStrictEqual(doc(saleDay), once);
 });
 
-test.skip("sales: a different event on the same sale counts normally (an update moves the figures)", async () => {
+test("sales: a different event on the same sale counts normally (an update moves the figures)", async () => {
   fresh();
   await exported.updateDailySalesSummary.run(written("e1", salesParams, null, SALE));
   const paid = { ...SALE, totalPaid: 1000, realizedProfit: 300, unrealizedProfit: 0 };
@@ -112,7 +112,7 @@ test.skip("sales: a different event on the same sale counts normally (an update 
   assert.deepStrictEqual(markers().sort(), ["e1", "e2"]);
 });
 
-test.skip("sales: a sale moved to another day leaves one, joins the other, in one go", async () => {
+test("sales: a sale moved to another day leaves one, joins the other, in one go", async () => {
   fresh();
   await exported.updateDailySalesSummary.run(written("e1", salesParams, null, SALE));
   const moved = { ...SALE, timestamp: ts("2026-03-05T08:00:00.000Z") };
@@ -122,7 +122,7 @@ test.skip("sales: a sale moved to another day leaves one, joins the other, in on
   assert.strictEqual(doc("facilities/F1/dailySummaries/2026-03-05").saleCount, 1);
 });
 
-test.skip("sales: a failed handler leaves no marker and no half change; the retry counts once", async () => {
+test("sales: a failed handler leaves no marker and no half change; the retry counts once", async () => {
   fresh();
   await exported.updateDailySalesSummary.run(written("e1", salesParams, null, SALE));
   const moved = { ...SALE, timestamp: ts("2026-03-05T08:00:00.000Z") };
@@ -139,7 +139,7 @@ test.skip("sales: a failed handler leaves no marker and no half change; the retr
   assert.strictEqual(doc("facilities/F1/dailySummaries/2026-03-05").saleCount, 1);
 });
 
-test.skip("sales: an archived sale (copy in archived_sales) is not reversed, twice or once", async () => {
+test("sales: an archived sale (copy in archived_sales) is not reversed, twice or once", async () => {
   fresh();
   await exported.updateDailySalesSummary.run(written("e1", salesParams, null, SALE));
   db.seed("facilities/F1/archived_sales", "S1", SALE);
@@ -148,7 +148,7 @@ test.skip("sales: an archived sale (copy in archived_sales) is not reversed, twi
   assert.strictEqual(doc(saleDay).saleCount, 1);
 });
 
-test.skip("sales: a real delete reverses once", async () => {
+test("sales: a real delete reverses once", async () => {
   fresh();
   await exported.updateDailySalesSummary.run(written("e1", salesParams, null, SALE));
   await exported.updateDailySalesSummary.run(written("e2", salesParams, SALE, null));
@@ -164,7 +164,7 @@ const PAYMENT = { amount: 2500, timestamp: ts("2026-03-01T21:30:00.000Z"), clien
 const payParams = { facilityId: "F1", paymentId: "P1" };
 const payDay = "facilities/F1/dailyCollections/2026-03-02";
 
-test.skip("collections: one payment once, by the East Africa day; a repeat changes nothing", async () => {
+test("collections: one payment once, by the East Africa day; a repeat changes nothing", async () => {
   fresh();
   const e = created("p1", payParams, PAYMENT);
   await exported.updateDailyCollections.run(e);
@@ -173,7 +173,7 @@ test.skip("collections: one payment once, by the East Africa day; a repeat chang
   assert.deepStrictEqual(doc(payDay), { totalCollected: 2500, paymentCount: 1, facilityId: "F1", date: "2026-03-02" });
 });
 
-test.skip("collections: a second payment (another event) counts; a failed one leaves no marker and counts once on retry", async () => {
+test("collections: a second payment (another event) counts; a failed one leaves no marker and counts once on retry", async () => {
   fresh();
   await exported.updateDailyCollections.run(created("p1", payParams, PAYMENT));
   db.failWrites = (p) => p.includes("dailyCollections");
