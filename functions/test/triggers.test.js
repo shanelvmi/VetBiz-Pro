@@ -194,7 +194,7 @@ const SERVICE = { totalAmount: 4000, totalServiceProfit: 1500, unrealizedService
 const svcParams = { facilityId: "F1", serviceId: "V1" };
 const svcDay = "facilities/F1/dailyServiceSummaries/2026-03-02";
 
-test.skip("services: once per event, by the East Africa day", async () => {
+test("services: once per event, by the East Africa day", async () => {
   fresh();
   const e = written("v1", svcParams, null, SERVICE);
   await exported.updateDailyServiceSummary.run(e);
@@ -204,7 +204,7 @@ test.skip("services: once per event, by the East Africa day", async () => {
   });
 });
 
-test.skip("services: an update is a new event and counts; a failed one leaves no marker", async () => {
+test("services: an update is a new event and counts; a failed one leaves no marker", async () => {
   fresh();
   await exported.updateDailyServiceSummary.run(written("v1", svcParams, null, SERVICE));
   const paid = { ...SERVICE, unrealizedServiceProfit: 0 };
@@ -219,7 +219,7 @@ test.skip("services: an update is a new event and counts; a failed one leaves no
   assert.strictEqual(doc(svcDay).totalAmount, 4000);
 });
 
-test.skip("services: archived is left alone, a real delete reverses once", async () => {
+test("services: archived is left alone, a real delete reverses once", async () => {
   fresh();
   await exported.updateDailyServiceSummary.run(written("v1", svcParams, null, SERVICE));
   db.seed("facilities/F1/archived_services", "V1", SERVICE);
@@ -238,7 +238,7 @@ const EXPENSE = { type: "Expense", amount: 700, date: ts("2026-03-01T22:15:00.00
 const txParams = { facilityId: "F1", transactionId: "T1" };
 const txDay = "facilities/F1/dailyTransactionSummaries/2026-03-02";
 
-test.skip("transactions: once per event, by the East Africa day", async () => {
+test("transactions: once per event, by the East Africa day", async () => {
   fresh();
   const e = written("t1", txParams, null, EXPENSE);
   await exported.updateDailyTransactionSummary.run(e);
@@ -246,7 +246,7 @@ test.skip("transactions: once per event, by the East Africa day", async () => {
   assert.deepStrictEqual(doc(txDay), { totalExpense: 700, facilityId: "F1", date: "2026-03-02" });
 });
 
-test.skip("transactions: a type change moves the amount once; a failed one leaves no marker", async () => {
+test("transactions: a type change moves the amount once; a failed one leaves no marker", async () => {
   fresh();
   await exported.updateDailyTransactionSummary.run(written("t1", txParams, null, EXPENSE));
   const income = { ...EXPENSE, type: "Other Income" };
@@ -260,7 +260,7 @@ test.skip("transactions: a type change moves the amount once; a failed one leave
   assert.strictEqual(doc(txDay).totalOtherIncome, 700);
 });
 
-test.skip("transactions: a type that counts nowhere writes nothing, not even a marker", async () => {
+test("transactions: a type that counts nowhere writes nothing, not even a marker", async () => {
   fresh();
   await exported.updateDailyTransactionSummary.run(written("t1", txParams, null, { ...EXPENSE, type: "Transfer" }));
   assert.strictEqual(doc(txDay), undefined);
@@ -400,7 +400,7 @@ test.skip("recordDailySnapshots, run late (02:30 EAT), still files under the day
 const sumAll = (collection, field) =>
   db.all(`facilities/F1/${collection}`).reduce((t, id) => t + (db.read(`facilities/F1/${collection}`, id)[field] || 0), 0);
 
-test.skip("each summary: a repeated event is not counted twice (any day)", async () => {
+test("each summary: a repeated event is not counted twice (any day)", async () => {
   fresh();
   const cases = [
     ["updateDailySalesSummary", () => written("a", salesParams, null, SALE, "2026-03-02T05:00:00.000Z"), "dailySummaries", "saleCount"],

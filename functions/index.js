@@ -317,34 +317,15 @@ exports.updateDailyCollections = onDocumentCreated(
 
 function serviceDayKeyFor(serviceData) {
   if (!serviceData || !serviceData.serviceDate) return null;
-  return serviceData.serviceDate.toDate().toISOString().slice(0, 10);
+  return dayKeyEAT(serviceData.serviceDate);
 }
 
 exports.updateDailyServiceSummary = onDocumentWritten(
-  "facilities/{facilityId}/services/{serviceId}",
+  { document: "facilities/{facilityId}/services/{serviceId}", ...RETRY },
   async (event) => {
     const { facilityId, serviceId } = event.params;
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.exists ? event.data.after.data() : null;
-
-    // Same fix already needed for sales: a service disappearing from
-    // `services` could be a genuine delete, or archiveOldServices
-    // relocating it to `archived_services`. Only a real delete should
-    // reverse its contribution to dailyServiceSummaries.
-    if (before && !after) {
-      const archivedDoc = await db
-        .collection("facilities")
-        .doc(facilityId)
-        .collection("archived_services")
-        .doc(serviceId)
-        .get();
-      if (archivedDoc.exists) {
-        return; // archived, not deleted - leave dailyServiceSummaries untouched
-      }
-    }
-
-    const beforeDay = serviceDayKeyFor(before);
-    const afterDay = serviceDayKeyFor(after);
 
     const summaryRef = (day) =>
       db
@@ -353,31 +334,51 @@ exports.updateDailyServiceSummary = onDocumentWritten(
         .collection("dailyServiceSummaries")
         .doc(day);
 
-    if (before && beforeDay) {
-      await summaryRef(beforeDay).set(
-        {
-          totalAmount: admin.firestore.FieldValue.increment(-(before.totalAmount || 0)),
-          totalServiceProfit: admin.firestore.FieldValue.increment(-(before.totalServiceProfit || 0)),
-          totalUnrealizedServiceProfit: admin.firestore.FieldValue.increment(-(before.unrealizedServiceProfit || 0)),
-          serviceCount: admin.firestore.FieldValue.increment(-1),
-        },
-        { merge: true }
-      );
-    }
+    await applyOncePerEvent(facilityId, event, "updateDailyServiceSummary", async (tx) => {
+      // Same fix already needed for sales: a service disappearing from
+      // `services` could be a genuine delete, or archiveOldServices
+      // relocating it to `archived_services`. Only a real delete should
+      // reverse its contribution to dailyServiceSummaries.
+      if (before && !after) {
+        const archivedDoc = await tx.get(
+          db.collection("facilities").doc(facilityId).collection("archived_services").doc(serviceId)
+        );
+        if (archivedDoc.exists) {
+          return []; // archived, not deleted - leave dailyServiceSummaries untouched
+        }
+      }
 
-    if (after && afterDay) {
-      await summaryRef(afterDay).set(
-        {
-          totalAmount: admin.firestore.FieldValue.increment(after.totalAmount || 0),
-          totalServiceProfit: admin.firestore.FieldValue.increment(after.totalServiceProfit || 0),
-          totalUnrealizedServiceProfit: admin.firestore.FieldValue.increment(after.unrealizedServiceProfit || 0),
-          serviceCount: admin.firestore.FieldValue.increment(1),
-          facilityId,
-          date: afterDay,
-        },
-        { merge: true }
-      );
-    }
+      const beforeDay = serviceDayKeyFor(before);
+      const afterDay = serviceDayKeyFor(after);
+      const writes = [];
+
+      if (before && beforeDay) {
+        writes.push({
+          ref: summaryRef(beforeDay),
+          data: {
+            totalAmount: admin.firestore.FieldValue.increment(-(before.totalAmount || 0)),
+            totalServiceProfit: admin.firestore.FieldValue.increment(-(before.totalServiceProfit || 0)),
+            totalUnrealizedServiceProfit: admin.firestore.FieldValue.increment(-(before.unrealizedServiceProfit || 0)),
+            serviceCount: admin.firestore.FieldValue.increment(-1),
+          },
+        });
+      }
+
+      if (after && afterDay) {
+        writes.push({
+          ref: summaryRef(afterDay),
+          data: {
+            totalAmount: admin.firestore.FieldValue.increment(after.totalAmount || 0),
+            totalServiceProfit: admin.firestore.FieldValue.increment(after.totalServiceProfit || 0),
+            totalUnrealizedServiceProfit: admin.firestore.FieldValue.increment(after.unrealizedServiceProfit || 0),
+            serviceCount: admin.firestore.FieldValue.increment(1),
+            facilityId,
+            date: afterDay,
+          },
+        });
+      }
+      return writes;
+    });
   }
 );
 
@@ -393,11 +394,11 @@ exports.updateDailyServiceSummary = onDocumentWritten(
 
 function transactionDayKeyFor(txData) {
   if (!txData || !txData.date) return null;
-  return txData.date.toDate().toISOString().slice(0, 10);
+  return dayKeyEAT(txData.date);
 }
 
 exports.updateDailyTransactionSummary = onDocumentWritten(
-  "facilities/{facilityId}/transactions/{transactionId}",
+  { document: "facilities/{facilityId}/transactions/{transactionId}", ...RETRY },
   async (event) => {
     const { facilityId } = event.params;
     const before = event.data.before.exists ? event.data.before.data() : null;
@@ -421,29 +422,36 @@ exports.updateDailyTransactionSummary = onDocumentWritten(
       return null;
     };
 
+    const writes = [];
+
     if (before && beforeDay) {
       const field = fieldFor(before.type);
       if (field) {
-        await summaryRef(beforeDay).set(
-          { [field]: admin.firestore.FieldValue.increment(-(before.amount || 0)) },
-          { merge: true }
-        );
+        writes.push({
+          ref: summaryRef(beforeDay),
+          data: { [field]: admin.firestore.FieldValue.increment(-(before.amount || 0)) },
+        });
       }
     }
 
     if (after && afterDay) {
       const field = fieldFor(after.type);
       if (field) {
-        await summaryRef(afterDay).set(
-          {
+        writes.push({
+          ref: summaryRef(afterDay),
+          data: {
             [field]: admin.firestore.FieldValue.increment(after.amount || 0),
             facilityId,
             date: afterDay,
           },
-          { merge: true }
-        );
+        });
       }
     }
+
+    // Two writes to the SAME day document (an amount or type change) are
+    // applied in order within the one commit, the reversal first, as the
+    // two separate set()s were before.
+    await applyOncePerEvent(facilityId, event, "updateDailyTransactionSummary", async () => writes);
   }
 );
 
