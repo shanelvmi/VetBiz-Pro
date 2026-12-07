@@ -127,7 +127,7 @@ describe("BE1b-3: wipe, in pieces", () => {
     assert.equal((await e.wipe(F, OWNER)).done, true);
   });
 
-  test("a wipe is refused while the facility is being deleted; a delete takes over a wipe", { skip: "BE1b-3: remove() comes in the next commit" }, async () => {
+  test("a wipe is refused while the facility is being deleted; a delete takes over a wipe", async () => {
     const db = new FakeDb();
     seedFacility(db, { sales: 30 });
     const e = engine(db, fakeBucket());
@@ -144,7 +144,7 @@ describe("BE1b-3: wipe, in pieces", () => {
   });
 });
 
-describe("BE1b-3: delete, in pieces", { skip: "BE1b-3: remove() comes in the next commit" }, () => {
+describe("BE1b-3: delete, in pieces", () => {
   test("delete removes everything of the facility, markers included, over several calls, and nothing else", async () => {
     const db = new FakeDb();
     seedFacility(db, { sales: 20 });

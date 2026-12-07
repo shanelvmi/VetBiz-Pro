@@ -257,7 +257,67 @@ function create({ db, bucket, FieldValue, Timestamp, HttpsError, now = () => new
     }
   }
 
-  return { wipe };
+  /**
+   * One call of a delete (deleteFacility and deleteOwnFacility both).
+   */
+  async function remove(f, caller) {
+    const claimed = await claim(f, "delete", caller.uid);
+    if (claimed.busy) return { done: false, busy: true, kind: "delete", removed: claimed.job.removed || {}, failures: [] };
+    const ctx = context(f, "delete", claimed.job);
+    try {
+      // Every member loses the facility first, so nobody keeps working in it
+      // while it goes.
+      ctx.step = "users";
+      for (;;) {
+        if (ctx.outOfTime()) return pause(ctx);
+        const users = await db.collection("users").where("facilityIds", "array-contains", f).limit(chunkSize).get();
+        if (users.empty) break;
+        const batch = db.batch();
+        users.forEach((u) => {
+          const d = u.data();
+          batch.update(u.ref, {
+            facilities: (d.facilities || []).filter((x) => x && x.facilityId !== f),
+            facilityIds: (d.facilityIds || []).filter((id) => id !== f),
+          });
+        });
+        batch.update(jobRef(f), { usersUpdated: FieldValue.increment(users.size) });
+        await batch.commit();
+        ctx.usersUpdated += users.size;
+        ctx.progressed = true;
+      }
+
+      if (!(await drainAll(ctx, DELETE_REMOVES))) return pause(ctx);
+
+      ctx.step = "inviteCodes";
+      if (!(await drain(ctx, db.collection("inviteCodes").where("facilityId", "==", f), "inviteCodes", null))) return pause(ctx);
+
+      ctx.step = "storage";
+      await deleteFileIfThere(logoFile(f));
+      await bucket.deleteFiles({ prefix: productImagesPrefix(f) });
+      await bucket.deleteFiles({ prefix: paymentProofsPrefix(f) });
+
+      // The last step (owner decision 7): whatever is still under the
+      // facility - a collection nobody listed, or a summary or marker a
+      // trigger wrote for a record created while this ran - goes, and the
+      // facility document straight after it.
+      ctx.step = "sweep";
+      const swept = [];
+      for (const collection of await facilityRef(f).listCollections()) {
+        if (collection.id === JOB_COLLECTION) continue;
+        if (ctx.outOfTime()) return pause(ctx);
+        await db.recursiveDelete(collection);
+        swept.push(collection.id);
+        ctx.progressed = true;
+      }
+      ctx.step = "facility";
+      await db.recursiveDelete(facilityRef(f));
+      return { done: true, kind: "delete", removed: ctx.removed, usersUpdated: ctx.usersUpdated, swept, failures: [] };
+    } catch (error) {
+      return fail(ctx, error);
+    }
+  }
+
+  return { wipe, remove };
 }
 
 module.exports = {
