@@ -8,6 +8,19 @@ const admin = require("firebase-admin");
 // RUN" at the membership functions below. Defined here, before the first
 // callable that uses it (BE1b-4).
 const MEMBERSHIP_REGION = "africa-south1";
+
+// BE1c-1: App Check on every callable, "monitor first, enforce later"
+// (BACKEND_AUDIT finding 7, docs/APP_CHECK.md). While APP_CHECK_ENFORCE is
+// false a call with a missing or invalid App Check token runs as before; the
+// framework logs each call's token state (label callable-request-verification,
+// verifications.app VALID / MISSING / INVALID) at no read or write. When the
+// metrics show the real app's calls verified, the owner flips this ONE
+// constant and deploys the functions: then a call without a valid token is
+// refused (unauthenticated) before any handler runs. Tokens are not consumed
+// (no replay protection): that needs limited-use tokens in the app.
+const APP_CHECK_ENFORCE = false;
+// Every callable's options start here (all 16, in this region).
+const CALLABLE_OPTIONS = { region: MEMBERSHIP_REGION, enforceAppCheck: APP_CHECK_ENFORCE, consumeAppCheckToken: false };
 // The same "active admin" test the membership functions use (E4b2).
 const { isActiveAdmin } = require("./membership").helpers;
 
@@ -617,7 +630,7 @@ exports.archiveOldServices = onSchedule({ schedule: "20 2 * * *", ...SWEEP_OPTIO
  * in us-central1; that copy stays deployed until installed apps update).
  * The data sent is ignored: only the caller's own uid is ever revoked.
  */
-exports.revokeAllSessions = onCall({ region: MEMBERSHIP_REGION }, async (request) => {
+exports.revokeAllSessions = onCall(CALLABLE_OPTIONS, async (request) => {
   if (!request.auth) {
     throw new HttpsError(
       "unauthenticated",
@@ -1091,7 +1104,7 @@ exports.checkSubscriptionExpiry = onSchedule(
  * order (functions/test/account_callables.test.js). The 1st-gen copy in
  * us-central1 stays deployed until installed apps update.
  */
-exports.platformRemoveUser = onCall({ region: MEMBERSHIP_REGION }, async (request) => {
+exports.platformRemoveUser = onCall(CALLABLE_OPTIONS, async (request) => {
   const data = request.data;
   if (!request.auth) {
     throw new HttpsError(
@@ -1478,7 +1491,7 @@ const membership = require("./membership").create({
 // IP. Only the hash is passed on; the raw address never leaves this adapter.
 const { hashIp } = require("./membership").helpers;
 function membershipCallable(name) {
-  return onCall({ region: MEMBERSHIP_REGION }, (request) =>
+  return onCall(CALLABLE_OPTIONS, (request) =>
     membership[name](request.data, {
       auth: request.auth,
       ipHash: hashIp(request.rawRequest && request.rawRequest.ip),
@@ -1553,7 +1566,7 @@ const facilityDeletion = require("./facility_deletion").create({
 
 // Room for the slowest chunk after the 40-second budget, and memory for
 // 400-document chunks with their batches.
-const DELETION_OPTIONS = { region: MEMBERSHIP_REGION, timeoutSeconds: 300, memory: "512MiB" };
+const DELETION_OPTIONS = { ...CALLABLE_OPTIONS, timeoutSeconds: 300, memory: "512MiB" };
 
 function facilityIdOf(request) {
   const facilityId = request.data && request.data.facilityId;
