@@ -150,6 +150,7 @@ test("sales: an archived sale (copy in archived_sales) is not reversed, twice or
 
 test("sales: a real delete reverses once", async () => {
   fresh();
+  db.seed("facilities", "F1", { name: "Kliniki" }); // a delete counts only in a facility that exists (BE1b-3)
   await exported.updateDailySalesSummary.run(written("e1", salesParams, null, SALE));
   await exported.updateDailySalesSummary.run(written("e2", salesParams, SALE, null));
   await exported.updateDailySalesSummary.run(written("e2", salesParams, SALE, null));
@@ -221,6 +222,7 @@ test("services: an update is a new event and counts; a failed one leaves no mark
 
 test("services: archived is left alone, a real delete reverses once", async () => {
   fresh();
+  db.seed("facilities", "F1", { name: "Kliniki" });
   await exported.updateDailyServiceSummary.run(written("v1", svcParams, null, SERVICE));
   db.seed("facilities/F1/archived_services", "V1", SERVICE);
   await exported.updateDailyServiceSummary.run(written("v2", svcParams, SERVICE, null));

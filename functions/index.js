@@ -168,6 +168,41 @@ async function applyOncePerEvent(facilityId, event, triggerName, plan) {
 }
 
 // ---------------------------------------------------------------------------
+// NOT DURING A WIPE OR DELETE (BE1b-3, BACKEND_AUDIT finding 4). Wiping or
+// deleting a facility deletes every sale, service and transaction, and each
+// delete fires its summary trigger, which would write the reversal (negative
+// figures, and a marker) into summaries that are being removed too, or that
+// belong to a facility that no longer exists.
+//
+// So the DELETE branch, and only that branch, reads the facility first (one
+// read per deleted record; creates and updates read nothing more) and skips
+// when the facility is gone, is flagged with deletionState, or the event
+// happened during its last wipe (lastWipe; a late or retried delivery
+// arrives after the flag is cleared). Read outside the transaction: the job
+// updates the facility while it runs, and a transaction read would only
+// make the two collide.
+// ---------------------------------------------------------------------------
+
+async function skipsBecauseOfDeletion(facilityId, event, triggerName) {
+  const facility = await db.collection("facilities").doc(facilityId).get();
+  let why = null;
+  if (!facility.exists) {
+    why = "the facility no longer exists";
+  } else {
+    const f = facility.data();
+    const at = Date.parse(event.time);
+    const w = f.lastWipe;
+    if (f.deletionState) {
+      why = `the facility is being ${f.deletionState.kind === "delete" ? "deleted" : "wiped"}`;
+    } else if (w && w.startedAt && w.finishedAt && Number.isFinite(at) && at >= w.startedAt.toMillis() && at <= w.finishedAt.toMillis()) {
+      why = "it happened during the facility's wipe";
+    }
+  }
+  if (why) console.log(`${triggerName}: delete event ${event.id} not counted: ${why}`);
+  return why !== null;
+}
+
+// ---------------------------------------------------------------------------
 // Precomputed daily summaries: keeps one small aggregate doc per
 // facility/day (facilities/{facilityId}/dailySummaries/{YYYY-MM-DD}) updated
 // incrementally on every sale write. Dashboards/reports can then read a
@@ -195,6 +230,8 @@ exports.updateDailySalesSummary = onDocumentWritten(
         .doc(facilityId)
         .collection("dailySummaries")
         .doc(day);
+
+    if (before && !after && (await skipsBecauseOfDeletion(facilityId, event, "updateDailySalesSummary"))) return;
 
     await applyOncePerEvent(facilityId, event, "updateDailySalesSummary", async (tx) => {
       // A sale disappearing from `sales` happens for two different reasons:
@@ -334,6 +371,8 @@ exports.updateDailyServiceSummary = onDocumentWritten(
         .collection("dailyServiceSummaries")
         .doc(day);
 
+    if (before && !after && (await skipsBecauseOfDeletion(facilityId, event, "updateDailyServiceSummary"))) return;
+
     await applyOncePerEvent(facilityId, event, "updateDailyServiceSummary", async (tx) => {
       // Same fix already needed for sales: a service disappearing from
       // `services` could be a genuine delete, or archiveOldServices
@@ -403,6 +442,8 @@ exports.updateDailyTransactionSummary = onDocumentWritten(
     const { facilityId } = event.params;
     const before = event.data.before.exists ? event.data.before.data() : null;
     const after = event.data.after.exists ? event.data.after.data() : null;
+
+    if (before && !after && (await skipsBecauseOfDeletion(facilityId, event, "updateDailyTransactionSummary"))) return;
 
     const beforeDay = transactionDayKeyFor(before);
     const afterDay = transactionDayKeyFor(after);
