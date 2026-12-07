@@ -678,6 +678,8 @@ exports.wipeFacilityData = functions.https.onCall(async (data, context) => {
 
 const TRASH_RETENTION_DAYS = 30;
 const TRASH_COLLECTIONS = ["trash_products", "trash_clients", "trash_services", "trash_sales", "trash_transactions"];
+const MARKER_PURGE_BATCH = 400;
+const MAX_MARKER_PURGE_ROUNDS = 25; // up to 10,000 markers per facility per day
 
 exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
   const cutoff = admin.firestore.Timestamp.fromDate(
@@ -724,6 +726,34 @@ exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
         console.error(`Error purging ${trashCollection} for facility ${facilityId}:`, error);
       }
     }
+
+    // BE1b-2: the summary triggers' "already counted" markers. Kept
+    // PROCESSED_EVENT_RETENTION_DAYS, long after an event can be delivered
+    // again (24 h retry window), then removed here rather than by a TTL
+    // policy, which would need a console step. A busy facility writes
+    // hundreds a day, so this loops in batches, with a cap per run; what is
+    // left waits for tomorrow. One-field range query: no composite index.
+    try {
+      const markerCutoff = admin.firestore.Timestamp.fromDate(
+        new Date(Date.now() - PROCESSED_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000)
+      );
+      for (let round = 0; round < MAX_MARKER_PURGE_ROUNDS; round++) {
+        const oldMarkers = await db
+          .collection("facilities")
+          .doc(facilityId)
+          .collection(PROCESSED_EVENTS)
+          .where("processedAt", "<", markerCutoff)
+          .limit(MARKER_PURGE_BATCH)
+          .get();
+        if (oldMarkers.empty) break;
+        const batch = db.batch();
+        oldMarkers.docs.forEach((doc) => batch.delete(doc.ref));
+        await batch.commit();
+        if (oldMarkers.size < MARKER_PURGE_BATCH) break;
+      }
+    } catch (error) {
+      console.error(`Error purging ${PROCESSED_EVENTS} for facility ${facilityId}:`, error);
+    }
   }
 
   console.log("Trash purge sweep complete.");
@@ -752,8 +782,17 @@ exports.purgeOldTrash = onSchedule("every 24 hours", async () => {
  */
 exports.recordDailySnapshots = onSchedule(
   { schedule: "0 0 * * *", timeZone: "Africa/Dar_es_Salaam" },
-  async () => {
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  async (event) => {
+  // WHICH DAY (BE1b-2). This runs at 00:00 EAT and records the balances as
+  // the day that has just ENDED left them, so it is filed under that day:
+  // the app reads "yesterday's" snapshot as the balance at the end of
+  // yesterday (Insights, the daily report, the dashboard's previous period).
+  // The UTC date gave that day too, but only by luck - at 00:00 EAT it is
+  // still 21:00 the day before in UTC - and it would have flipped for a run
+  // that started after 03:00 EAT. Now it is the East Africa day before the
+  // SCHEDULED time, so a late or repeated run files under the same day.
+  const ranAt = event && event.scheduleTime ? new Date(event.scheduleTime) : new Date();
+  const today = dayKeyEAT(new Date(ranAt.getTime() - 24 * 60 * 60 * 1000)); // YYYY-MM-DD, the day that ended
 
   const facilitiesSnap = await db.collection("facilities").get();
 

@@ -65,7 +65,7 @@ test("dayKeyEAT files every boundary case under the East Africa day (shared with
   }
 });
 
-test.skip("no day key in index.js is built from the UTC date any more", () => {
+test("no day key in index.js is built from the UTC date any more", () => {
   const src = fs.readFileSync(path.join(__dirname, "..", "index.js"), "utf8");
   assert.deepStrictEqual(src.match(/toISOString\(\)\s*\.slice\(0,\s*10\)/g), null);
 });
@@ -362,7 +362,7 @@ test("product notifications: status and restock, each once for a repeated event"
 // ---------------------------------------------------------------------------
 // Old markers go with the daily trash purge.
 
-test.skip("purgeOldTrash removes markers older than the keep period and keeps recent ones", async () => {
+test("purgeOldTrash removes markers older than the keep period and keeps recent ones", async () => {
   fresh();
   db.seed("facilities", "F1", { name: "Kliniki" });
   const oldTime = new Date(Date.now() - 8 * 24 * 3600 * 1000);
@@ -378,7 +378,7 @@ test.skip("purgeOldTrash removes markers older than the keep period and keeps re
 // under that day (which is what the UTC date gave by luck, and what the app's
 // "yesterday" reads expect).
 
-test.skip("recordDailySnapshots files the 00:00 EAT run under the day that just ended", async () => {
+test("recordDailySnapshots files the 00:00 EAT run under the day that just ended", async () => {
   fresh();
   db.seed("facilities", "F1", { name: "Kliniki" });
   await exported.recordDailySnapshots.run({ scheduleTime: "2026-03-01T21:00:00.000Z" });
@@ -387,7 +387,7 @@ test.skip("recordDailySnapshots files the 00:00 EAT run under the day that just 
   assert.strictEqual(doc("facilities/F1/dailySnapshots/2026-03-02"), undefined);
 });
 
-test.skip("recordDailySnapshots, run late (02:30 EAT), still files under the day that ended", async () => {
+test("recordDailySnapshots, run late (02:30 EAT), still files under the day that ended", async () => {
   fresh();
   db.seed("facilities", "F1", { name: "Kliniki" });
   await exported.recordDailySnapshots.run({ scheduleTime: "2026-03-01T23:30:00.000Z" });
