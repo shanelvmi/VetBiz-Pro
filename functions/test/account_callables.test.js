@@ -6,8 +6,9 @@
 // gen can't weaken or reorder one:
 //   revokeAllSessions: signed in; revokes the CALLER's own tokens, nobody else's.
 //   platformRemoveUser: signed in -> userId a string -> caller is a Platform
-//   Admin -> (profile gone: Auth cleanup only) -> target not a Platform Admin
-//   -> target deactivated. Then the profile, then the Auth account.
+//   Admin -> target not a Platform Admin (BE1c-3: now before the no-profile
+//   branch, finding 14) -> (profile gone: Auth cleanup only) -> target
+//   deactivated. Then the profile, then the Auth account.
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
@@ -113,6 +114,50 @@ describe("BE1b-4: platformRemoveUser", () => {
     assert.deepEqual(auth().deleted, ["ghost"]);
     // Gone from Auth too: still success.
     assert.deepEqual(await call("platformRemoveUser", "admin", { userId: "ghost" }), { success: true });
+  });
+
+  // BE1c-3 (finding 14): with no profile, the target was deleted from Auth
+  // before anyone asked whether it was a Platform Admin.
+  test.skip("no profile, but a Platform Admin: refused, the account untouched", async () => {
+    seed();
+    db().seed("platform_admins", "ghost", { email: "ghost@example.com" });
+    auth().accounts.add("ghost");
+    await assert.rejects(
+      call("platformRemoveUser", "admin", { userId: "ghost" }),
+      (e) => e.code === "failed-precondition" && e.message === "A Platform Admin's own account can't be removed this way."
+    );
+    assert.deepEqual(auth().deleted, []);
+    assert.ok(auth().accounts.has("ghost"));
+    assert.ok(db().read("platform_admins", "ghost"));
+  });
+
+  test.skip("a Platform Admin with a profile: the same refusal, before the status is looked at", async () => {
+    seed({ targetIsPlatformAdmin: true, targetStatus: "active" });
+    await assert.rejects(
+      call("platformRemoveUser", "admin", { userId: "target" }),
+      (e) => e.code === "failed-precondition" && e.message === "A Platform Admin's own account can't be removed this way."
+    );
+  });
+
+  // BE1c-3 (finding 18): the raw error text went back to the app.
+  test.skip("the profile can't be deleted: logged, a fixed internal message, the Auth account kept", async () => {
+    seed();
+    db().failWrites = (path) => path === "users/target";
+    const logged = [];
+    const errors = console.error;
+    console.error = (...args) => logged.push(args.map(String).join(" "));
+    try {
+      await assert.rejects(
+        call("platformRemoveUser", "admin", { userId: "target" }),
+        (e) => e.code === "internal" && e.message === "Could not remove this user." && !/fake|refused/.test(e.message)
+      );
+    } finally {
+      console.error = errors;
+      db().failWrites = null;
+    }
+    assert.ok(logged.some((l) => l.includes("target") && l.includes("fake: write refused")), "the real error is logged");
+    assert.ok(db().read("users", "target"));
+    assert.deepEqual(auth().deleted, []);
   });
 
   test("a Platform Admin's account can't be removed, even deactivated", async () => {
