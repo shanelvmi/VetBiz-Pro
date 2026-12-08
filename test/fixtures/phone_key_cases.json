@@ -1,0 +1,18 @@
+{
+  "_comment": "BE1c-3: one phone number, one key. Read by BOTH test/be1c3_phone_key_test.dart (the app's ClientDuplicateMatcher.phoneKey) and functions/test/trial_keys.test.js (the server's phoneKey, which decides one free trial per phone number). key null: no key (fewer than 7 digits).",
+  "cases": [
+    { "phone": "0712 345 678", "key": "712345678" },
+    { "phone": "0712345678", "key": "712345678" },
+    { "phone": "+255 712 345 678", "key": "712345678" },
+    { "phone": "255712345678", "key": "712345678" },
+    { "phone": "00255 712 345 678", "key": "712345678" },
+    { "phone": "(0712) 345-678", "key": "712345678" },
+    { "phone": "712 345 678", "key": "712345678" },
+    { "phone": "0755.111.222", "key": "755111222" },
+    { "phone": "+254 712 345 678", "key": "254712345678" },
+    { "phone": "+44 20 7946 0958", "key": "442079460958" },
+    { "phone": "0712 345", "key": "0712345" },
+    { "phone": "12345", "key": null },
+    { "phone": "", "key": null }
+  ]
+}

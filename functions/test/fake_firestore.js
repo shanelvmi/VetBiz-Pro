@@ -48,9 +48,11 @@ const AggregateField = {
 const FieldPath = { documentId: () => "__name__" };
 
 class HttpsError extends Error {
-  constructor(code, message) {
+  constructor(code, message, details) {
     super(message);
     this.code = code;
+    // BE1c-3: what the app reads to tell one refusal from another.
+    if (details !== undefined) this.details = details;
   }
 }
 
