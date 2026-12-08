@@ -278,6 +278,9 @@ class FakeCollection {
         if (op === "==") return value === null ? v === null : v === value;
         if (op === "array-contains") return Array.isArray(v) && v.includes(value);
         if (op === "<") return v !== undefined && comparable(v) < comparable(value);
+        // BE1c-2b: rebuildInsightsDays reads one day by a range.
+        if (op === ">=") return v !== undefined && comparable(v) >= comparable(value);
+        if (op === "<=") return v !== undefined && comparable(v) <= comparable(value);
         throw new Error(`fake: unsupported operator ${op}`);
       });
     });
