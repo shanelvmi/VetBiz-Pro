@@ -9,6 +9,7 @@ import '../../widgets/facility_pick_card.dart';
 import '../../widgets/initials_avatar.dart';
 import '../../widgets/reveal/skeleton_box.dart';
 import '../../data/collections.dart';
+import '../../config/app_limits.dart';
 import '../../data/facility_status.dart';
 import '../../data/fields.dart';
 import '../../models/facility_entry.dart';
@@ -89,17 +90,22 @@ class _FacilityPickerScreenState extends State<FacilityPickerScreen> {
         }
       }
 
-      // Staff counts - one query across all facility IDs (Firestore
-      // caps arrayContainsAny at 30 values), grouped client-side rather
-      // than one query per facility.
+      // Staff counts - one query per 30 facility IDs (Firestore caps
+      // arrayContainsAny at 30 values), grouped client-side rather than one
+      // query per facility. BE1c-2a: past 30 facilities the rest had no
+      // count at all (only the first 30 were asked); an assistant in two
+      // facilities of different chunks is found by both and counted once
+      // per facility, as before.
       final facilityIds = [for (final f in _entries) f.id!];
-      if (facilityIds.isNotEmpty) {
+      final seen = <String>{};
+      for (var start = 0; start < facilityIds.length; start += AppLimits.arrayContainsAnyMax) {
+        final chunk = facilityIds.skip(start).take(AppLimits.arrayContainsAnyMax).toList();
         final assistantsSnap = await firestore
             .collection(Collections.users)
             .where(Fields.role, isEqualTo: UserRole.assistant.key)
-            .where('facilityIds', arrayContainsAny: facilityIds.take(30).toList())
+            .where('facilityIds', arrayContainsAny: chunk)
             .get();
-        for (final doc in assistantsSnap.docs) {
+        for (final doc in assistantsSnap.docs.where((d) => seen.add(d.id))) {
           final rawIds = doc.data()['facilityIds'];
           final docFacilityIds = rawIds is List ? rawIds.whereType<String>() : const <String>[];
           for (final fid in docFacilityIds) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../widgets/shell/page_header.dart';
 import '../../services/activity_log_retention.dart';
@@ -15,6 +17,8 @@ import 'package:firebase_storage/firebase_storage.dart';
 
 import '../../providers/facility_provider.dart';
 import '../../models/product.dart';
+import '../../models/facility_counts.dart';
+import '../../services/facility_counters_service.dart';
 import '../../services/usage_calculator_service.dart';
 import '../../utils/facility_activation.dart';
 import '../../utils/upload_size_check.dart';
@@ -146,14 +150,18 @@ class _FacilityScreenState extends State<FacilityScreen> {
   // _contactByFacility, since that one's specifically for contact info.
   final Map<String, Map<String, dynamic>> _detailsByFacility = {};
   // Lazy-loaded, per-facility caches for the Inventory Summary and
-  // Sales Summary tabs - unlike the aggregate counts in
-  // _statsByFacility (fetched for every facility up front), these hold
-  // the full product/sales lists those two tabs need, only fetched
-  // once a tab is actually opened for a given facility.
+  // Sales Summary tabs - these hold the full product/sales lists those two
+  // tabs need, only fetched once a tab is actually opened for a given
+  // facility.
   final Map<String, Future<QuerySnapshot>> _productsFutureByFacility = {};
   final Map<String, Future<QuerySnapshot>> _recentSalesFutureByFacility = {};
+  // The metric cards' figures (BE1c-2a: loaded by _loadStats for the
+  // facility being looked at, not for every facility up front), and the
+  // facilities whose figures are on their way.
   final Map<String, Map<String, dynamic>> _statsByFacility = {};
+  final Set<String> _statsLoading = {};
   late final SalesSummaryService _salesSummaryService = SalesSummaryService(firestore: widget.firestore);
+  late final FacilityCountersService _counters = FacilityCountersService(firestore: widget.firestore);
 
   // Logo upload - the ImagePicker instance is shared by both the Add
   // and Edit Facility dialogs.
@@ -186,41 +194,13 @@ class _FacilityScreenState extends State<FacilityScreen> {
     _phoneRevision.value++;
   }
 
-  /// Fetches a facility's logo URL and this month's quick stats (sales
-  /// count, revenue, client count) in one pass. Uses the precomputed
-  /// dailySummaries aggregate rather than scanning every sale, and a
-  /// server-side count() for clients rather than downloading every
-  /// client document just to count them.
+  /// Fetches a facility's own document (logo, contact and detail fields)
+  /// for its row in the list. BE1c-2a: one read per facility, nothing that
+  /// grows with its data; the metric cards' figures load separately, only
+  /// for the facility being looked at (_loadStats).
   Future<void> _fetchFacilityExtras(String facilityId) async {
     try {
-      final now = AppClock.now();
-      final monthStart = DateTime(now.year, now.month, 1);
-
-      // Started together rather than one at a time - none of these
-      // four depend on another's result, so there's no reason for
-      // each to wait on the previous one to finish before starting.
-      final facilityDocFuture =
-          _db.collection(Collections.facilities).doc(facilityId).get();
-      final salesTotalsFuture = _salesSummaryService.getRangeTotals(
-        facilityId: facilityId,
-        start: monthStart,
-        end: now,
-      );
-      final clientCountFuture = _db
-          .collection(Collections.facilities)
-          .doc(facilityId)
-          .collection(Collections.clients)
-          .count()
-          .get();
-      // Same calculation Dashboard's own "Total Product Value" card
-      // uses - read directly from raw product docs here rather than
-      // through ProductProvider, since that's scoped to whichever
-      // facility is currently active, not every facility a card in
-      // this list represents.
-      final productsFuture =
-          _db.collection(Collections.facilities).doc(facilityId).collection(Collections.products).get();
-
-      final facilityDoc = await facilityDocFuture;
+      final facilityDoc = await _db.collection(Collections.facilities).doc(facilityId).get();
       final logoUrl = facilityDoc.data()?['logoUrl'] as String?;
       final email = facilityDoc.data()?['email'] as String?;
       final phone = facilityDoc.data()?['phone'] as String?;
@@ -234,41 +214,6 @@ class _FacilityScreenState extends State<FacilityScreen> {
       final updatedAtTs = facilityDoc.data()?[Fields.updatedAt] as Timestamp?;
       final retentionDays = (facilityDoc.data()?['activityLogRetentionDays'] as num?)?.toInt() ?? AppRules.activityLogRetentionDefaultDays;
       final debtOverdueDays = (facilityDoc.data()?['debtOverdueDays'] as num?)?.toInt() ?? 30;
-      final salesTotals = await salesTotalsFuture;
-      final clientCountSnap = await clientCountFuture;
-      final productsSnap = await productsFuture;
-
-      double totalProductValue = 0.0;
-      int sellableProductCount = 0;
-      int lowStockCount = 0;
-      int expiredCount = 0;
-      final nowForExpiry = AppClock.now();
-      for (final doc in productsSnap.docs) {
-        final data = doc.data();
-        final sellPrice = (data['sellPrice'] as num?)?.toDouble() ?? 0.0;
-        final stockQty = (data['stockQty'] as num?)?.toDouble() ?? 0.0;
-        final sellableQty = (data['sellableQty'] as num?)?.toDouble() ?? 0.0;
-        totalProductValue += sellPrice * stockQty;
-
-        if (sellableQty > 0) sellableProductCount++;
-
-        final effectiveMinStock = ((data['lowStockThreshold'] ?? data['minStockLevel']) as num?)?.toInt() ??
-            Product.defaultLowStockThreshold;
-
-        // Same either-quantity-low check as StockAlertsScreen's own
-        // definition, so this facility's headline number can never
-        // quietly disagree with what the Dashboard's alerts consider
-        // "low" for the same facility.
-        if (stockQty <= effectiveMinStock ||
-            sellableQty <= effectiveMinStock) {
-          lowStockCount++;
-        }
-
-        final expiryTs = data['expiry'] as Timestamp?;
-        if (expiryTs != null && expiryTs.toDate().isBefore(nowForExpiry)) {
-          expiredCount++;
-        }
-      }
 
       if (!mounted) return;
       setState(() {
@@ -289,19 +234,46 @@ class _FacilityScreenState extends State<FacilityScreen> {
           'activityLogRetentionDays': retentionDays,
           'debtOverdueDays': debtOverdueDays,
         };
-        _statsByFacility[facilityId] = {
-          'saleCount': salesTotals['saleCount']?.toInt() ?? 0,
-          'totalAmount': salesTotals['totalAmount'] ?? 0.0,
-          'clientCount': clientCountSnap.count ?? 0,
-          'totalProductValue': totalProductValue,
-          'totalProducts': productsSnap.docs.length,
-          'sellableProducts': sellableProductCount,
-          'lowStockCount': lowStockCount,
-          'expiredCount': expiredCount,
-        };
       });
     } catch (e) {
       debugPrint('Could not load extras for facility $facilityId: $e');
+    }
+  }
+
+  /// BE1c-2a: the metric cards' figures for one facility, when it is the one
+  /// being looked at, never for every facility up front (that read every
+  /// product of every facility before the screen showed, about 15,000 reads
+  /// for 3 facilities of 5,000 products). Now: the product counter (one
+  /// document), a count() of the expired products, and this month's daily
+  /// summaries (at most 31). The card that never showed (client count, sale
+  /// count, stock value) is not read at all.
+  /// [refresh]: read again although the figures are here (they stay shown
+  /// until the new ones arrive).
+  Future<void> _loadStats(String facilityId, {bool refresh = false}) async {
+    if ((!refresh && _statsByFacility.containsKey(facilityId)) || !_statsLoading.add(facilityId)) return;
+    try {
+      final now = AppClock.now();
+      final results = await Future.wait<Object>([
+        _counters.productCounts(facilityId),
+        _counters.expiredProducts(facilityId, now),
+        _salesSummaryService.getRangeTotals(facilityId: facilityId, start: DateTime(now.year, now.month, 1), end: now),
+      ]);
+      final products = results[0] as ProductCounts;
+      final salesTotals = results[2] as Map<String, double>;
+      if (!mounted) return;
+      setState(() {
+        _statsByFacility[facilityId] = {
+          'totalAmount': salesTotals['totalAmount'] ?? 0.0,
+          'totalProducts': products.total,
+          'sellableProducts': products.sellable,
+          'lowStockCount': products.lowStock,
+          'expiredCount': results[1] as int,
+        };
+      });
+    } catch (e) {
+      debugPrint('Could not load the figures for facility $facilityId: $e');
+    } finally {
+      _statsLoading.remove(facilityId);
     }
   }
 
@@ -343,19 +315,19 @@ class _FacilityScreenState extends State<FacilityScreen> {
         //
         // Every facility's work starts at the same time, rather than
         // waiting for the previous facility to fully finish first -
-        // with several facilities, each needing several of its own
-        // sequential reads (including a full products download for
-        // the stock-value total), doing this one facility at a time
+        // with several facilities, doing this one facility at a time
         // meant total load time grew roughly linearly with facility
         // count. Now it's however long the single slowest fetch
         // across everything takes, not the sum of all of them.
+        // BE1c-2a: a facility's work here is its own document and its team;
+        // the metric figures load later, for the facility looked at.
         final assistantsMap = <String, List<Map<String, dynamic>>>{};
         final facilityFutures = <Future<void>>[];
         for (final f in facilityList) {
           final facilityId = f[Fields.facilityId] as String?;
           if (facilityId == null) continue;
           facilityFutures.add(() async {
-            // Assistants and the extras (logo/stats/product value)
+            // Assistants and the extras (logo and details)
             // don't depend on each other either - started together
             // rather than one after the other.
             final assistantsFuture = _fetchAssistantsForFacility(facilityId);
@@ -388,6 +360,12 @@ class _FacilityScreenState extends State<FacilityScreen> {
             _selectedFacilityIdForDetail =
                 activeStillExists ? selectedFacilityId : facilityList.first[Fields.facilityId] as String?;
           }
+          // BE1c-2a: a re-fetch reads the figures again, as it did when they
+          // came with every facility: the one shown keeps its numbers until
+          // the new ones arrive; the others load when next looked at.
+          final shown = _selectedFacilityIdForDetail;
+          _statsByFacility.removeWhere((id, _) => id != shown);
+          if (shown != null && _statsByFacility.containsKey(shown)) unawaited(_loadStats(shown, refresh: true));
         });
       } else {
         if (mounted) Navigator.of(context).pop();
@@ -2685,20 +2663,21 @@ class _FacilityScreenState extends State<FacilityScreen> {
   List<(String, String, IconData, Color, String, int)> _metricsFor(Map<String, dynamic> facility) {
     final facilityId = facility[Fields.facilityId] as String?;
     final stats = _statsByFacility[facilityId];
-    final totalProducts = stats?['totalProducts'] as int? ?? 0;
-    final sellableProducts = stats?['sellableProducts'] as int? ?? 0;
-    final lowStockCount = stats?['lowStockCount'] as int? ?? 0;
-    final expiredCount = stats?['expiredCount'] as int? ?? 0;
-    final totalAmount = stats?['totalAmount'] as double? ?? 0.0;
+    // BE1c-2a: the figures load when a facility is looked at (one counter
+    // document, not every product); '-' until they arrive, never a 0 that
+    // is not true.
+    if (stats == null && facilityId != null) unawaited(_loadStats(facilityId));
+    String figure(String key) => stats == null ? '-' : '${stats[key] as int? ?? 0}';
+    final totalAmount = stats?['totalAmount'] as double?;
 
     return [
-      (context.l10n.products_totalProducts, '$totalProducts', Icons.inventory_2_outlined, context.colors.brandTeal, context.l10n.facilities_viewProducts, 2),
-      (context.l10n.products_sellableTitle, '$sellableProducts', Icons.shopping_cart_outlined, context.colors.success, context.l10n.facilities_viewAll, 2),
-      (context.l10n.facilities_lowStockItems, '$lowStockCount', Icons.warning_amber_outlined, context.colors.warning, context.l10n.facilities_viewItems, 2),
-      (context.l10n.facilities_expiredItems, '$expiredCount', Icons.remove_shopping_cart_outlined, context.colors.danger, context.l10n.facilities_viewItems, 2),
+      (context.l10n.products_totalProducts, figure('totalProducts'), Icons.inventory_2_outlined, context.colors.brandTeal, context.l10n.facilities_viewProducts, 2),
+      (context.l10n.products_sellableTitle, figure('sellableProducts'), Icons.shopping_cart_outlined, context.colors.success, context.l10n.facilities_viewAll, 2),
+      (context.l10n.facilities_lowStockItems, figure('lowStockCount'), Icons.warning_amber_outlined, context.colors.warning, context.l10n.facilities_viewItems, 2),
+      (context.l10n.facilities_expiredItems, figure('expiredCount'), Icons.remove_shopping_cart_outlined, context.colors.danger, context.l10n.facilities_viewItems, 2),
       (
         context.l10n.facilities_totalSalesThisMonth,
-        Money.compact(totalAmount),
+        totalAmount == null ? '-' : Money.compact(totalAmount),
         Icons.trending_up,
         context.colors.primary,
         context.l10n.facilities_viewReport,

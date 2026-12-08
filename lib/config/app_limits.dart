@@ -74,6 +74,10 @@ class AppLimits {
   /// "Is there more than one?" reads (a client's remaining debts).
   static const int moreThanOneCheck = 2;
 
+  /// Firestore's cap on the values of one arrayContainsAny (or whereIn)
+  /// filter: a longer list is asked in pieces of this size.
+  static const int arrayContainsAnyMax = 30;
+
   // Picked images (E4a-fix). storage.rules refuses an upload over 5 MB,
   // and a phone photo is often bigger, so every picker that feeds an
   // upload scales the image down at the source: image_picker keeps the
