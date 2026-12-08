@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:vetbiz_pro/data/collections.dart';
 
 import 'fake_firestore.dart';
+import 'counter_seed.dart';
 import 'phone_list_harness.dart';
 
 /// One client (a debtor when [balance] is above 0 and [oldestDebt] is set).
@@ -73,6 +74,8 @@ Future<void> ph5SeedClients(FirebaseFirestore fs, List<Ph5Client> clients) async
       if (c.oldestDebt != null) 'oldestUnpaidDebtDate': Timestamp.fromDate(c.oldestDebt!),
     });
   }
+  // BE1c-2a: the client counter the server would build from them.
+  await seedClientCounter(fs);
 }
 
 Future<void> ph5SeedDebts(FirebaseFirestore fs, List<Ph5Debt> debts) async {

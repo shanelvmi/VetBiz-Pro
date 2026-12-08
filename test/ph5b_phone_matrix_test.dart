@@ -117,7 +117,11 @@ void main() {
         // range-total aggregates (one per source). PAGE2b: Clients on a computer adds two
         // counts on its first page (does every client have nameLower, for A to Z).
         // The computer side is checked fully in page2_clients_test.
-        const page1Phone = {'Transactions': ((2, 1, 4), 0), 'Payments': ((2, 10, 14), 2), 'Clients': ((2, 1, 5), 2)};
+        // BE1c-2a: Clients reads the facility's client counter (one document)
+        // instead of every client, so the phone's open is one read lower here
+        // (5 -> 4); the computer adds the cards' two queries (new this month,
+        // the newest), which the phone reads only when its summary opens.
+        const page1Phone = {'Transactions': ((2, 1, 4), 0), 'Payments': ((2, 10, 14), 2), 'Clients': ((2, 1, 4), 6)};
         final pinned = page1Phone[e.key];
         if (pinned != null) {
           final (phone, extra) = pinned;
