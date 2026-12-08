@@ -12,8 +12,8 @@ rows the app keeps.
 |---|---|---|---|
 | Sales | cursor get, 25/page, newest 25 live (`CursorPaginatedListController`) | ListPageBar | ok |
 | Services | cursor get, 25/page, newest 25 live | ListPageBar | ok |
-| Clients | **PAGE2:** cursor pages A to Z, pageSize + 1 (`byName`); type and status in the query; server search: name prefix (`nameLower`), phone prefix (`phoneKey`); the screen reuses the whole-clients listener instead of restarting it. **PAGE2b:** A to Z by `nameLower` (case-insensitive) when every client of the facility has it, else by `name` (no client lost); + 2 count reads on the first page, once a session when complete; every client write path writes both fields. **PAGE2c:** the phone list searches a phone number too (phoneKey prefix, same normaliser as PC/tablet: `ClientDuplicateMatcher.phoneSearchPrefix`; one query of at most pageSize, existing indexes); typed "0712", "+255 712", "(0712) 345" find 0712 345 678 on both | ListPageBar | **fixed (PAGE2, PAGE2b)** for the list; the whole `clients` stream started by `facility_activation` stays (Dashboard counts, Sales/Services lookups, the Clients cards): **BE1**. Clients stored before `nameLower` (none in real use: the app is not live, owner decision: no backfill) are missed by search and switch the list to the `name` order |
-| Debtors | cursor get, 25/page (`debtorsListController`); rides the same whole-clients stream for lookups | ListPageBar | ok (risk shared with Clients) |
+| Clients | **PAGE2:** cursor pages A to Z, pageSize + 1 (`byName`); type and status in the query; server search: name prefix (`nameLower`), phone prefix (`phoneKey`); the screen reuses the whole-clients listener instead of restarting it. **PAGE2b:** A to Z by `nameLower` (case-insensitive) when every client of the facility has it, else by `name` (no client lost); + 2 count reads on the first page, once a session when complete; every client write path writes both fields. **PAGE2c:** the phone list searches a phone number too (phoneKey prefix, same normaliser as PC/tablet: `ClientDuplicateMatcher.phoneSearchPrefix`; one query of at most pageSize, existing indexes); typed "0712", "+255 712", "(0712) 345" find 0712 345 678 on both | ListPageBar | **fixed (PAGE2, PAGE2b)** for the list; ~~the whole `clients` stream started by `facility_activation` stays (Dashboard counts, Sales/Services lookups, the Clients cards): **BE1**~~ **closed (BE1c-2a)**: no whole-clients stream; the server's client counter, two small queries, point reads (section BE1c-2a). Clients stored before `nameLower` (none in real use: the app is not live, owner decision: no backfill) are missed by search and switch the list to the `name` order |
+| Debtors | cursor get, 25/page (`debtorsListController`); BE1c-2a: no whole-clients stream (it never used it for lookups; Record Payment's picker reads the debtors, `balance > 0`, on a tap) | ListPageBar | ok |
 | Payments | **PAGE1:** cursor pages over payments + other income merged (`ledgerPager`, at most 2 x (pageSize + 1) a page); range Total and period cards by `sum`/`count` aggregates | ListPageBar | **fixed (PAGE1)**; name search still spans every date (as before) |
 | Transactions | **PAGE1:** cursor pages, pageSize + 1 (`transactionsListController`); type and date range in the query; search = description prefix, every date; the live 25 is the phone's only | ListPageBar | **fixed (PAGE1)** |
 | Products | **PAGE2:** the shared catalogue: one `products` listener a session, started by facility activation on every device (PC/tablet did a get, then a second full read when Products opened); paged and searched in memory (300 ms debounce) | ListPageBar 10/25/50, default 25 | **fixed (PAGE2)** within the documented limit: the catalogue is held whole in memory; above 5,000 products `ProductProvider` logs a warning once a session, **the trigger to move product search and paging to the server** |
@@ -25,7 +25,7 @@ rows the app keeps.
 | Notifications | **PAGE1:** the full page's own feed watches the newest pageSize + 1 live (bell and badge: their own 50); Next fetches older by cursor, pageSize + 1 | ListPageBar, no Load older | **fixed (PAGE1)**; filters work over the loaded pages (Next keeps loading older); unread first on page 1 only; the phone keeps 200 + Load older |
 | Trash | **PAGE1:** cursor pages per kind, pageSize + 1; the expiring banner is one `count()` | ListPageBar | **fixed (PAGE1)**; no counts on the kind chips |
 | Team Members | gets of the facility's members | own pager (10/25/50) | ok (bounded) |
-| Facilities | the person's facilities; **each card reads all its clients and all its products** for its figures | cards, no pager | ok as a list; card figures are an unbounded read (scalability risk). **PAGE2 / BE1** |
+| Facilities | the person's facilities: each row its facility document; **BE1c-2a:** the metric cards of the facility looked at read the product counter (one document), a `count()` of the expired products and the month's daily summaries | cards, no pager | **fixed (BE1c-2a)**: 8 reads for 50 or 5,000 products a facility (was 109 and 10,009) |
 | Past Reports | cursor get, 25/page | all loaded + Load more button | ok (bounded by use); add pager optional |
 | Subscription history | stream, `limit(200)` | own pager (10/25/50) | ok |
 | Subscription page (recent) | stream, `limit(5)` | 5 rows + View all | ok |
@@ -165,8 +165,9 @@ Remaining limit: the catalogue is read whole once a session and held in
 memory. The soft guard (`AppLimits.productCatalogueSoftLimit`, 5,000) logs a
 warning once a session; that is the trigger for server-side product search.
 
-**Facilities** card figures stay **BE1** (unchanged). The whole-clients stream
-behind the Dashboard and the Clients cards stays **BE1**.
+~~**Facilities** card figures stay **BE1** (unchanged). The whole-clients stream
+behind the Dashboard and the Clients cards stays **BE1**.~~ Both closed by BE1c-2a
+(below).
 
 ## PAGE2b (2026-11-23): Clients A to Z, case-insensitive
 
@@ -186,3 +187,48 @@ Previous keep the first page's order. Filters use the existing `types` /
 | Previous | 0 | 0 |
 
 The phone's newest-first list and its cost are unchanged.
+
+## BE1c-2a (2026-12-08): Facilities counts and the whole-clients stream
+
+Both PAGE2 leftovers are closed. The numbers come from two counters the
+server keeps (`facilities/{f}/counters/productStats` and `.../clientStats`,
+functions/counters.js; triggers `updateProductCounters` and
+`updateClientCounters`, each change counted once; built from the whole
+collection inside a transaction when missing, e.g. after a wipe;
+`rebuildFacilityCounters` for the owner, Platform Admin only). Until the
+server has built a counter (no `rebuiltAt`) the app counts from the
+documents, as before.
+
+Measured on the fake Firestore, same seeds and screens, before (commit
+60ec2fc) and after:
+
+| Open | Before | After |
+|---|---|---|
+| Facilities, 3 facilities, 50 products in two (`be1c2a_facilities_reads_test`) | 109 reads | 8 |
+| Facilities, same, 5,000 products in two | 10,009 | 8 |
+| Clients, PC/tablet, 50 clients (`page2_clients_test`, harness starts the listener) | 79 | 34 |
+| Clients, PC/tablet, 500 clients | 529 | 34 |
+| Clients, phone, 2 clients (`ph5b_phone_matrix_test`) | 5 | 4 |
+| Facility activation, any device, N clients (app) | N (+1 a change) | 1 (+1 a change) |
+
+The 34 is one page (pageSize + 1 = 26) and 8 that do not grow: the counter,
+the cards' two queries (new this month: one `count()`; the newest: one
+read), PAGE2b's two A to Z counts, the app's setup. The phone reads the
+cards' two only when its summary opens.
+
+Every former reader of the whole clients list:
+
+| Use | Now |
+|---|---|
+| Dashboard Total clients, its trend, All details, the setup "has clients" | `clientStats.total`, live (one listener, one document) |
+| Clients cards: total, most active type and % | `clientStats` (on a tie the first type A to Z) |
+| Clients cards: new this month, last added | `count()` of `createdAt` in the month; `createdAt` desc, limit 1 |
+| Sale and Service details: the client's phone | one read of that client, kept for the session |
+| Dashboard search box | server prefix search, `nameLower` or `phoneKey` (owner decision; was "contains" over every client), after a pause in typing, at most the room left of 8 |
+| Data export, Clients sheet (a tap) | still every client (that is the export), read in pages of 500, same rows |
+| Record Payment's debtor picker (a tap) | unchanged: the clients with `balance > 0` |
+
+Still growing, accepted: the Facilities list reads one document per facility
+(and its team), so 300 facilities is 300 reads; the Inventory tab, on open,
+reads the facility's products (category breakdown); expired products cost
+one read per 1,000 expired. No new index: every new query is on one field.

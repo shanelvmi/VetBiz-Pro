@@ -365,7 +365,7 @@ desktop question is answered.
 | Desktop builds, Android distribution, whether iOS ships | the owner |
 | ~~`platform_config` contents~~ | **settled (BE1b-1)**: the app reads only `settings` (prices, trialDays, maxFacilitiesPerAdmin, maintenanceMode and maintenanceMessage, minimumVersion); before sign-in only maxFacilitiesPerAdmin (Register). Now: `settings` fetched by id by anyone; listing, and any other document, Platform Admin only |
 
-## 9. Open items (BE1b-3, updated BE1b-4, BE1c-1)
+## 9. Open items (BE1b-3, updated BE1b-4, BE1c-1, BE1c-2a)
 
 | Item | What is left | Who decides |
 |---|---|---|
@@ -379,3 +379,6 @@ desktop question is answered.
 | App Check enforcement (BE1c-1) | Built and shipped in monitor mode: nothing is refused. Enforcement is the owner's, product by product, in the order and with the checks in docs/APP_CHECK.md (callables by flipping `APP_CHECK_ENFORCE`, then Storage, Firestore, Authentication in the console). The us-central1 1st-gen copies have no switch: delete them before enforcing the callables. | owner |
 | iOS App Attest | iOS uses DeviceCheck in release. App Attest when iOS ships: the App Attest entitlement, an Apple team, the provider switched to `appAttestWithDeviceCheckFallback`, App Attest registered in the console. Whether iOS ships: **unknown**. | owner |
 | Android distribution | Play Integrity vouches only for an app installed from Google Play (internal testing counts). A sideloaded APK, or a phone without Google Play services, is refused once Firestore or Storage is enforced. Google Play or not decides whether Android can be enforced. | owner |
+| Facility counters (BE1c-2a) | `counters/productStats` {total, sellable, lowStock} and `counters/clientStats` {total, types}, written only by `updateProductCounters` / `updateClientCounters` (onDocumentWritten, retry on, counted once per event with the `_processedEvents` marker, deletes during a wipe or delete skipped) and `rebuildFacilityCounters` (2nd gen, africa-south1, CALLABLE_OPTIONS, Platform Admin only; the operator console's "Rebuild counters"). A missing counter (never built, or after a wipe: `counters` is wiped) is built from the whole collection inside the trigger's transaction and stamped `rebuiltAt` (commit time); events at or before it are skipped. Rules unchanged: `counters` is member-read, and the app can only write a `value` field there (receipt numbers), so it cannot change these fields. Cost: one extra read (the counter) per product or client write, plus the marker. | noted |
+| Counter drift | The counts are exact by construction (each event once, the same definitions as the app, a shared fixture tests both), but nothing re-checks them on a schedule. Options: the nightly `recordDailySnapshots`, which already pages every product, could compare and log; or the owner's Rebuild. | owner |
+| Expired products | Not a counter: expiry moves with the clock. One `count()` of `expiry < now` (billed per 1,000 expired). | noted |
