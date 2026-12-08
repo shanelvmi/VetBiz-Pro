@@ -18,6 +18,8 @@ import '../../theme/app_dimens.dart';
 import '../../theme/theme_context.dart';
 import '../../ui/feedback/app_feedback.dart';
 import '../../utils/app_clock.dart';
+import '../../utils/summary_day_key.dart';
+import '../../config/app_ranges.dart';
 
 class FacilityDetailScreen extends StatefulWidget {
   final String facilityId;
@@ -204,6 +206,64 @@ class _FacilityDetailScreenState extends State<FacilityDetailScreen> {
       AppFeedback.error("Couldn't rebuild the counters", error: e, stackTrace: st);
     } finally {
       if (mounted) setState(() => _isRebuilding = false);
+    }
+  }
+
+  bool _isRebuildingInsights = false;
+  bool _isCheckingCounters = false;
+
+  /// BE1c-2b: counts this facility's Insights breakdowns again for Insights'
+  /// window, the last 30 days (rebuildInsightsDays, Platform Admin only). A
+  /// day the breakdowns can't answer (summarised before them) is read raw
+  /// by the app, so this changes no figure: it makes those days cheap again.
+  Future<void> _rebuildInsights() async {
+    setState(() => _isRebuildingInsights = true);
+    try {
+      final now = AppClock.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final result = await FirebaseFunctions.instanceFor(region: kMembershipFunctionsRegion)
+          .httpsCallable('rebuildInsightsDays')
+          .call({
+        'facilityId': widget.facilityId,
+        'from': summaryDayKey(today.subtract(AppRanges.day * (AppRanges.month.inDays - 1))),
+        'to': summaryDayKey(today),
+      });
+      final days = (Map<String, dynamic>.from(result.data as Map)['days'] as List).length;
+      AppFeedback.success('Insights rebuilt: $days days');
+    } catch (e, st) {
+      AppFeedback.error("Couldn't rebuild the Insights days", error: e, stackTrace: st);
+    } finally {
+      if (mounted) setState(() => _isRebuildingInsights = false);
+    }
+  }
+
+  /// BE1c-2b: what last night's counter check (recordDailySnapshots) found
+  /// for this facility (getCounterCheck: the job document is server-only).
+  /// A mismatch is only reported; Rebuild counters repairs it.
+  Future<void> _showCounterCheck() async {
+    setState(() => _isCheckingCounters = true);
+    try {
+      final result = await FirebaseFunctions.instanceFor(region: kMembershipFunctionsRegion)
+          .httpsCallable('getCounterCheck')
+          .call({'facilityId': widget.facilityId});
+      final data = Map<String, dynamic>.from(result.data as Map);
+      final day = data['day'] ?? 'never';
+      final mismatch = data['mismatch'] as Map?;
+      if (data['checked'] != true) {
+        AppFeedback.info('Counter check (night of $day): not checked yet');
+      } else if (mismatch == null) {
+        AppFeedback.success('Counter check (night of $day): the counters agree');
+      } else {
+        final parts = [
+          for (final kind in ['products', 'clients'])
+            if (mismatch[kind] is Map) '$kind counter ${(mismatch[kind] as Map)['counter']}, counted ${(mismatch[kind] as Map)['counted']}',
+        ];
+        AppFeedback.warning('Counter check (night of $day): mismatch', detail: parts.join('; '));
+      }
+    } catch (e, st) {
+      AppFeedback.error("Couldn't read the counter check", error: e, stackTrace: st);
+    } finally {
+      if (mounted) setState(() => _isCheckingCounters = false);
     }
   }
 
@@ -432,11 +492,31 @@ class _FacilityDetailScreenState extends State<FacilityDetailScreen> {
                     style: TextStyle(color: context.colors.textMuted, fontSize: AppFontSize.f12_5),
                   ),
                   const SizedBox(height: AppSpacing.s12),
-                  OutlinedButton.icon(
-                    key: const ValueKey('platform-rebuildCounters'),
-                    onPressed: _isRebuilding ? null : _rebuildCounters,
-                    icon: const Icon(Icons.calculate_outlined),
-                    label: Text(_isRebuilding ? 'Rebuilding...' : 'Rebuild counters'),
+                  // BE1c-2b: beside it, last night's check and the Insights
+                  // days' rebuild.
+                  Wrap(
+                    spacing: AppSpacing.s8,
+                    runSpacing: AppSpacing.s8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const ValueKey('platform-rebuildCounters'),
+                        onPressed: _isRebuilding ? null : _rebuildCounters,
+                        icon: const Icon(Icons.calculate_outlined),
+                        label: Text(_isRebuilding ? 'Rebuilding...' : 'Rebuild counters'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('platform-counterCheck'),
+                        onPressed: _isCheckingCounters ? null : _showCounterCheck,
+                        icon: const Icon(Icons.fact_check_outlined),
+                        label: Text(_isCheckingCounters ? 'Reading...' : 'Last counter check'),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('platform-rebuildInsights'),
+                        onPressed: _isRebuildingInsights ? null : _rebuildInsights,
+                        icon: const Icon(Icons.insights_outlined),
+                        label: Text(_isRebuildingInsights ? 'Rebuilding...' : 'Rebuild Insights (30 days)'),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: AppSpacing.s32),
                   Divider(color: context.colors.dangerAccent),
