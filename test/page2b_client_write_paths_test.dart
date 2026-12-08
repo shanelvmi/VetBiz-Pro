@@ -80,16 +80,17 @@ void main() {
 
   test('no other code writes a client\'s name or phone', () {
     // Files that touch the clients collection AND have a 'name' / 'phone' map
-    // key. facility_screen.dart's are the facility document's own fields and
-    // a report row (checked PAGE2b). A new file here must write clients only
-    // through ClientProvider (Client.searchIndexFields), then be added.
+    // key. (facility_screen.dart was here for its own facility fields until
+    // BE1c-2a, when it stopped counting clients.) A new file here must write
+    // clients only through ClientProvider (Client.searchIndexFields), then be
+    // added.
     final hits = <String>{};
     for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
       final src = f.readAsStringSync();
       if (!src.contains('Collections.clients')) continue;
       if (RegExp(r'''['"](name|phone)['"]\s*:''').hasMatch(src)) hits.add(f.uri.pathSegments.last);
     }
-    expect(hits, {'client_provider.dart', 'facility_screen.dart'});
+    expect(hits, {'client_provider.dart'});
     final provider = File('lib/providers/client_provider.dart').readAsStringSync();
     // A map entry: the key starts its line (a ternary `? 'nameLower' : ...`
     // is not a write).

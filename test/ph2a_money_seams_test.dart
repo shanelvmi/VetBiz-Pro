@@ -62,7 +62,7 @@ Future<Widget Function(Widget)> _providers(WidgetTester tester, FirebaseFirestor
         ChangeNotifierProvider.value(value: ui),
         ChangeNotifierProvider.value(value: debts),
         ChangeNotifierProvider(create: (_) => UserRoleProvider(firestore: fs, currentUid: () => testUserId)..listenToCurrentUser()),
-        ChangeNotifierProvider(create: (_) => newClientProvider(fs)..listenToClients(testFacilityId)),
+        ChangeNotifierProvider(create: (_) => newClientProvider(fs)..listenToClientCounts(testFacilityId)),
         ChangeNotifierProvider(create: (_) => newSaleProvider(fs)),
         ChangeNotifierProvider(create: (_) => ServiceProvider(debtProvider: debts, firestore: fs, currentUserInfo: testUserInfo)),
         ChangeNotifierProvider(create: (_) => TransactionProvider(firestore: fs, currentUserInfo: testUserInfo)),

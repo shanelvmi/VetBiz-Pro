@@ -93,7 +93,8 @@ Future<void> activateFacilityAndGoToDashboard({
   // sign-out) cancels it through ProductProvider.clear.
   productProvider.listenToProducts(facility[Fields.facilityId]);
   saleProvider.init(facility[Fields.facilityId]);
-  clientProvider.listenToClients(facility[Fields.facilityId]);
+  // BE1c-2a: the facility's client counts (one document), not every client.
+  clientProvider.listenToClientCounts(facility[Fields.facilityId]);
   serviceProvider.listenToServices(facility[Fields.facilityId]);
   transactionProvider.listenToTransactions(facility[Fields.facilityId]);
   debtProvider.listenToDebts(facility[Fields.facilityId]);

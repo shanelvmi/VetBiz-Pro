@@ -18,6 +18,7 @@ import 'package:vetbiz_pro/providers/client_provider.dart';
 import 'package:vetbiz_pro/screens/clients/clients_screen.dart';
 import 'package:vetbiz_pro/utils/client_duplicate_matcher.dart';
 
+import 'helpers/counter_seed.dart';
 import 'helpers/counting_firestore.dart';
 import 'helpers/fake_firestore.dart';
 import 'helpers/page1_harness.dart';
@@ -49,6 +50,8 @@ Future<void> _seed(FirebaseFirestore fs, {int count = 60}) async {
       'createdAt': Timestamp.fromDate(testNow.subtract(Duration(minutes: count - i))),
     });
   }
+  // BE1c-2a: the client counter the server would build from them.
+  await seedClientCounter(fs);
 }
 
 Future<CountingFirestore> _open(WidgetTester tester,
@@ -209,33 +212,43 @@ void main() {
     expect(page1Range(tester), 'Showing 1 to 10');
   });
 
-  ph5TestWidgets('reads on open: one page (pageSize + 1) beyond the whole-clients listener', (tester) async {
-    const many = 120;
-    final db = await _open(tester, count: many);
+  ph5TestWidgets('BE1c-2a reads on open: one page and the figures, the same for 50 and 500 clients', (tester) async {
+    // Before BE1c-2a the whole-clients listener read every client (120 here
+    // cost 120 + the page). Now: the counter document, the cards' two small
+    // queries (new this month, the newest), one page (pageSize + 1), the
+    // app's setup (2) and PAGE2b's A to Z check (2 counts). Nothing grows
+    // with the number of clients.
+    final reads = <int, (int, int, int)>{};
+    late CountingFirestore db;
+    for (final count in const [50, 500]) {
+      await tester.pumpWidget(const SizedBox());
+      db = await _open(tester, count: count);
+      reads[count] = (db.listeners, db.gets, db.reads);
+    }
     // ignore: avoid_print
-    print('PAGE2 Clients open (listeners, gets, reads): (${db.listeners}, ${db.gets}, ${db.reads})');
-    // In the app facility activation already started the whole-clients
-    // listener (its 120 here); the screen reuses it (next test).
-    // PAGE2b: + 2, the two counts that check every client has nameLower (A
-    // to Z; once a session per facility when they all do).
-    expect(db.reads - many, lessThanOrEqualTo(_page + 2 + 2), reason: 'one page + the app\'s setup + the A to Z check');
+    print('BE1c-2a Clients open (listeners, gets, reads): 50 clients ${reads[50]}, 500 clients ${reads[500]}');
+    expect(reads[500], reads[50], reason: 'flat: the same reads for 10 times the clients');
+    // Measured: 34 = one page (26) + 8 that do not grow (the counter, the
+    // cards' two queries, the A to Z check's two counts, the app's setup).
+    expect(reads[50]!.$3, lessThanOrEqualTo(_page + 8), reason: 'one page + a fixed few');
     db.resetCounts();
     await page1Next(tester);
     expect(db.reads, lessThanOrEqualTo(_page));
   });
 
-  test('listenToClients for the facility already listened to opens nothing and reads nothing more', () async {
+  test('listenToClientCounts for the facility already listened to opens nothing and reads nothing more', () async {
     final db = CountingFirestore();
     await _seed(db.inner, count: 30);
     final provider = ClientProvider(firestore: db, currentUserInfo: testUserInfo, deletedBy: testDeletedBy);
-    provider.listenToClients(testFacilityId);
+    provider.listenToClientCounts(testFacilityId);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     final first = db.reads;
-    provider.listenToClients(testFacilityId);
+    provider.listenToClientCounts(testFacilityId);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(db.listeners, 1);
-    expect(first, 30);
-    expect(db.reads, 30, reason: 'before PAGE2 the screen read every client again');
+    expect(first, 1, reason: 'BE1c-2a: one counter document, not the 30 clients');
+    expect(db.reads, 1, reason: 'before PAGE2 the screen read every client again');
+    expect(provider.totalClients, 30);
     provider.dispose();
   });
 

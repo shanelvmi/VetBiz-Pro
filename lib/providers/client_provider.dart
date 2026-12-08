@@ -8,6 +8,8 @@ import '../models/client_delete_refusal.dart';
 import '../models/restore_outcome.dart';
 import '../services/record_changes.dart';
 import '../services/record_trash.dart';
+import '../services/facility_counters_service.dart';
+import '../models/facility_counts.dart';
 import '../utils/activity_logger.dart';
 import '../utils/client_duplicate_matcher.dart';
 import '../utils/paginated_stream_loader.dart';
@@ -29,14 +31,12 @@ class SimilarClientMatch {
   const SimilarClientMatch(this.client, {required this.matchedByPhone});
 }
 
-// Two genuinely different loading strategies coexist here, because they
-// serve two genuinely different needs:
+// Two kinds of reading live here:
 //
-// - The unbounded listenToClients()/getClientById() path stays exactly
-//   as it was - Debtors needs to look up ANY client by ID (whichever
-//   debtor happens to have an outstanding balance right now), and a
-//   partial, paginated list can't answer "does this specific client
-//   exist and what's their current phone number" reliably.
+// - The facility's figures (BE1c-2a): counts from the server's counter
+//   document, the Clients cards' two small queries, one client by id, and
+//   the Dashboard's prefix search. Nothing here reads every client any more
+//   (the unbounded listener that used to answer these is gone).
 //
 // - The paginated path (via PaginatedStreamLoader) is new, and is what
 //   the main Clients browse screen actually uses - loading the first
@@ -57,6 +57,7 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
     Future<Map<String, String>> Function()? currentUserInfo,
     String Function()? deletedBy,
   })  : _firestore = firestore ?? FirebaseFirestore.instance,
+        _counters = FacilityCountersService(firestore: firestore),
         _currentUserInfo = currentUserInfo ?? ActivityLogger.getCurrentUserInfo,
         _deletedBy = deletedBy ?? RecordTrash.signedInUser {
     clientsListController = CursorPaginatedListController<Client>(
@@ -70,6 +71,7 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
     );
     _recordChanges = RecordChanges.listen(
         {Collections.clients, Collections.sales, Collections.services}, _onRecordsChanged);
+    _clientChanges = RecordChanges.listen({Collections.clients}, _afterClientWrite);
   }
 
   @override
@@ -77,60 +79,103 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
     return Client.fromMap(doc.id, doc.data() as Map<String, dynamic>);
   }
 
-  // ==================== UNBOUNDED (Debtors' use case) ====================
+  // ==================== FIGURES (BE1c-2a) ====================
+  //
+  // Until BE1c-2a, facility activation listened to EVERY client of the
+  // facility (10,000 clients = 10,000 reads a session on each device), for a
+  // total, a "has any client" check, the Clients cards, the Dashboard search
+  // and a phone number on the sale and service panels. Now: the counter the
+  // server keeps (one document, live), two small queries for the Clients
+  // cards, a server prefix search, and a point read per client shown.
 
-  List<Client> _clients = [];
-  List<Client> get clients => [..._clients];
+  final FacilityCountersService _counters;
 
-  bool _hasLoaded = false;
-  bool get hasLoaded => _hasLoaded;
-
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _clientsSubscription;
-  String? _listeningFacilityId;
+  ClientCounts? _counts;
+  String? _countsFacilityId;
+  StreamSubscription<ClientCounts?>? _countsSubscription;
   late final StreamSubscription<RecordChange> _recordChanges;
+  late final StreamSubscription<RecordChange> _clientChanges;
 
-  /// Real-time listening to ALL clients for a facility - kept unbounded
-  /// deliberately, since this is what Debtors relies on via
-  /// getClientById() to show any debtor's current name/phone, not just
-  /// whichever page of clients has been paginated in so far.
-  void listenToClients(String facilityId) {
-    debugPrint('ClientProvider.listenToClients called with facilityId: $facilityId');
-    // PAGE2: already listening to this facility (facility activation started
-    // it): nothing to do. Cancelling and listening again read every client a
-    // second time each time the Clients screen opened.
-    if (_clientsSubscription != null && _listeningFacilityId == facilityId) return;
-    _listeningFacilityId = facilityId;
-    _clientsSubscription?.cancel();
-    _hasLoaded = false;
+  /// The facility's client counts; null until the first answer.
+  ClientCounts? get counts => _counts;
+
+  /// Every client of the facility, counted (0 until loaded).
+  int get totalClients => _counts?.total ?? 0;
+
+  bool get hasLoaded => _counts != null;
+
+  /// Whether the server's counter answers for this facility; false while it
+  /// has not built it (then counted from the clients, see
+  /// FacilityCountersService).
+  bool _countsBuilt = false;
+
+  /// Watches the facility's client counts: one document, live. Already
+  /// watching this facility (facility activation started it): nothing to do.
+  void listenToClientCounts(String facilityId) {
+    if (_countsSubscription != null && _countsFacilityId == facilityId) return;
+    _countsFacilityId = facilityId;
+    _countsSubscription?.cancel();
+    _countsSubscription = null;
+    _counts = null;
+    _countsBuilt = false;
+    _clientsById.clear();
+    _knownClients.clear();
     if (facilityId.isEmpty) return;
-
-    final collection = _firestore
-        .collection(Collections.facilities)
-        .doc(facilityId)
-        .collection(Collections.clients);
-
-    _clientsSubscription = collection.snapshots().listen((snapshot) {
-      _clients = snapshot.docs
-          .map((doc) => Client.fromMap(doc.id, doc.data()))
-          .toList();
-      _hasLoaded = true;
-
-      debugPrint('ClientProvider: loaded ${_clients.length} clients');
-      notifyListeners();
-    }, onError: (error) {
-      debugPrint('Client listen error: $error');
-      _hasLoaded = true; // stop showing a loading spinner forever on error too
+    _countsSubscription = _counters.builtClientCounts(facilityId).listen((built) {
+      if (_countsFacilityId != facilityId) return;
+      if (built == null) {
+        _countsBuilt = false;
+        unawaited(_countFromClients(facilityId));
+        return;
+      }
+      _countsBuilt = true;
+      _setCounts(built);
+    }, onError: (Object error) {
+      debugPrint('Client counts listen error: $error');
+      // Stop the loading state on an error too (as the whole list did).
+      _counts ??= ClientCounts.empty;
       notifyListeners();
     });
   }
 
-  /// Clear all clients
+  Future<void> _countFromClients(String facilityId) async {
+    try {
+      final counted = await _counters.countClients(facilityId);
+      if (_countsFacilityId != facilityId || _countsBuilt) return;
+      _setCounts(counted);
+    } catch (e) {
+      debugPrint('Could not count the clients: $e');
+      _counts ??= ClientCounts.empty;
+      notifyListeners();
+    }
+  }
+
+  void _setCounts(ClientCounts counts) {
+    _counts = counts;
+    if (_cardsWanted) unawaited(_loadCardExtras());
+    notifyListeners();
+  }
+
+  /// After a write here: the server's counter follows on its own; counted
+  /// from the clients, the count is taken again.
+  void _afterClientWrite(String facilityId) {
+    _clientsById.clear();
+    _knownClients.clear();
+    if (facilityId == _countsFacilityId && !_countsBuilt) unawaited(_countFromClients(facilityId));
+  }
+
+  /// Clear the facility's figures and lists (sign-out, facility change).
   void clear() {
-    _clients.clear();
-    // The listener itself is left as it was; the next listenToClients
-    // starts afresh (as before PAGE2).
-    _listeningFacilityId = null;
-    _hasLoaded = false;
+    _countsSubscription?.cancel();
+    _countsSubscription = null;
+    _countsFacilityId = null;
+    _counts = null;
+    _countsBuilt = false;
+    _cardsWanted = false;
+    _newThisMonth = null;
+    _lastAdded = null;
+    _clientsById.clear();
+    _knownClients.clear();
     // The list pages too: an open session would otherwise be reused as it
     // was when the screen opens again (its filters don't name the facility).
     clientsListController.disposeSession();
@@ -138,48 +183,97 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
     notifyListeners();
   }
 
-  /// One-time fetch
-  Future<void> fetchClients(String facilityId) async {
+  // The Clients cards' other two figures (only while the Clients screen
+  // wants them): a count of this month's new clients and the newest client.
+  // Two reads, taken again whenever the counts change.
+  bool _cardsWanted = false;
+  int? _newThisMonth;
+  Client? _lastAdded;
+  int? get newThisMonth => _newThisMonth;
+  Client? get lastAdded => _lastAdded;
+
+  /// The Clients cards are shown: their two figures load (done when the
+  /// Future is), and follow the counts from then on.
+  Future<void> loadCardExtras() {
+    _cardsWanted = true;
+    return _loadCardExtras();
+  }
+
+  Future<void> _loadCardExtras() async {
+    final facilityId = _countsFacilityId;
+    if (facilityId == null || facilityId.isEmpty) return;
+    final clients = _firestore.collection(Collections.facilities).doc(facilityId).collection(Collections.clients);
+    final now = AppClock.now();
     try {
-      final snapshot = await _firestore
-          .collection(Collections.facilities)
-          .doc(facilityId)
-          .collection(Collections.clients)
-          .orderBy('name')
-          .get();
-
-      _clients = snapshot.docs
-          .map((doc) => Client.fromMap(doc.id, doc.data()))
-          .toList();
-      _hasLoaded = true;
-
-      debugPrint('ClientProvider snapshot length: ${_clients.length}');
+      final results = await Future.wait<Object?>([
+        clients
+            .where(Fields.createdAt, isGreaterThanOrEqualTo: Timestamp.fromDate(DateTime(now.year, now.month)))
+            .where(Fields.createdAt, isLessThan: Timestamp.fromDate(DateTime(now.year, now.month + 1)))
+            .count()
+            .get(),
+        clients.orderBy(Fields.createdAt, descending: true).limit(AppLimits.single).get(),
+      ]);
+      if (facilityId != _countsFacilityId) return;
+      _newThisMonth = (results[0] as AggregateQuerySnapshot).count ?? 0;
+      final newest = (results[1] as QuerySnapshot<Map<String, dynamic>>).docs;
+      _lastAdded = newest.isEmpty ? null : Client.fromMap(newest.first.id, newest.first.data());
       notifyListeners();
     } catch (e) {
-      debugPrint('Error fetching clients: $e');
-      _hasLoaded = true;
+      debugPrint('Could not load the Clients cards: $e');
     }
   }
 
-  /// Get client by ID - only reliable against the unbounded list above,
-  /// not the paginated one, since the paginated list may not include
-  /// this particular client yet.
-  Client? getClientById(String id) {
-    try {
-      return _clients.firstWhere((c) => c.id == id);
-    } catch (_) {
-      return null;
-    }
+  // One client, read when a panel shows it (the sale and service panels'
+  // phone number). Kept for the session; dropped on a client write here.
+  final Map<String, Future<Client?>> _clientsById = {};
+  final Map<String, Client?> _knownClients = {};
+
+  /// The client [id] of [facilityId]: one read the first time, then kept.
+  /// Null when there is no such client (any more), or it could not be read
+  /// (kept too, so a panel does not read again on every build).
+  Future<Client?> clientById(String facilityId, String id) {
+    final key = '$facilityId/$id';
+    return _clientsById.putIfAbsent(key, () async {
+      Client? client;
+      try {
+        final doc =
+            await _firestore.collection(Collections.facilities).doc(facilityId).collection(Collections.clients).doc(id).get();
+        final data = doc.data();
+        client = data == null ? null : Client.fromMap(doc.id, data);
+      } catch (e) {
+        debugPrint('Could not read client $id: $e');
+      }
+      if (_clientsById.containsKey(key)) _knownClients[key] = client;
+      return client;
+    });
   }
 
-  /// Filtered lists
-  List<Client> get debtors => _clients.where((c) => c.balance > 0).toList();
-  List<Client> get nonDebtors => _clients.where((c) => c.balance <= 0).toList();
+  /// [clientById]'s answer when it has arrived: known false until then.
+  ({bool known, Client? client}) knownClient(String facilityId, String id) {
+    final key = '$facilityId/$id';
+    return (known: _knownClients.containsKey(key), client: _knownClients[key]);
+  }
 
-  double get totalOutstandingPayment {
-    return _clients
-        .where((c) => c.balance > 0)
-        .fold(0.0, (total, client) => total + client.balance);
+  /// The Dashboard search (BE1c-2a, owner decision: a prefix search, as the
+  /// Clients screen's): clients whose name starts with [query] (nameLower),
+  /// or, for something that looks like a phone number, whose phone does
+  /// (phoneKey). At most [limit]; existing single-field indexes.
+  Future<List<Client>> searchClientsByNameOrPhone(String facilityId, String query, {required int limit}) async {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty || limit <= 0) return [];
+    final phonePrefix = ClientDuplicateMatcher.phoneSearchPrefix(q);
+    final field = phonePrefix != null ? 'phoneKey' : 'nameLower';
+    final prefix = phonePrefix ?? q;
+    final snapshot = await _firestore
+        .collection(Collections.facilities)
+        .doc(facilityId)
+        .collection(Collections.clients)
+        .where(field, isGreaterThanOrEqualTo: prefix)
+        .where(field, isLessThan: '$prefix')
+        .orderBy(field)
+        .limit(limit)
+        .get();
+    return snapshot.docs.map((doc) => Client.fromMap(doc.id, doc.data())).toList();
   }
 
   // ==================== PAGINATED (Clients browse screen) ====================
@@ -795,6 +889,7 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
       Fields.createdAt: FieldValue.serverTimestamp(),
       Fields.updatedAt: FieldValue.serverTimestamp(),
     });
+    _afterClientWrite(facilityId);
 
     return docRef.id;
   }
@@ -808,6 +903,7 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
         .doc(client.id);
 
     await docRef.update(client.toMap());
+    _afterClientWrite(facilityId);
   }
 
   /// Moves a client to Trash (E3), in ONE transaction: the trash copy (the
@@ -949,8 +1045,9 @@ class ClientProvider with ChangeNotifier, PaginatedStreamLoader<Client> {
 
   @override
   void dispose() {
-    _clientsSubscription?.cancel();
+    _countsSubscription?.cancel();
     _recordChanges.cancel();
+    _clientChanges.cancel();
     super.dispose();
   }
 }

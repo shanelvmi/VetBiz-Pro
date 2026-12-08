@@ -10,6 +10,7 @@ import '../../providers/service_provider.dart';
 import '../../providers/facility_provider.dart';
 import '../../providers/user_role_provider.dart';
 import '../../providers/client_provider.dart';
+import '../../models/client.dart';
 import '../../services/cursor_paginated_list_controller.dart';
 import '../../widgets/firestore_error_view.dart';
 import '../../widgets/details_layout.dart';
@@ -919,6 +920,22 @@ class _ServicesScreenState extends State<ServicesScreen> {
     }
   }
 
+  /// BE1c-2a: the client a details panel shows (its phone), read once
+  /// (ClientProvider.clientById) instead of looked up in every client held in
+  /// memory; the panel draws again when it arrives.
+  Client? _panelClient(String? clientId) {
+    final facilityId = _facilityId;
+    if (clientId == null || facilityId == null) return null;
+    final provider = Provider.of<ClientProvider>(context, listen: false);
+    final known = provider.knownClient(facilityId, clientId);
+    if (!known.known) {
+      unawaited(provider.clientById(facilityId, clientId).then((_) {
+        if (mounted) setState(() {});
+      }));
+    }
+    return known.client;
+  }
+
   /// The side panel; with [onDeleted], the body of the phone's details page
   /// (PH5a R7): the same content without the title and close row (the
   /// page's app bar has them).
@@ -926,8 +943,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
       {VoidCallback? onDeleted}) {
     final status = _getPaymentStatus(service.totalPaid, service.totalAmount);
     final serviceDate = service.serviceDate ?? AppClock.now();
-    final client =
-        service.clientId != null ? Provider.of<ClientProvider>(context, listen: false).getClientById(service.clientId!) : null;
+    final client = _panelClient(service.clientId);
 
     return Container(
       color: context.colors.surface,

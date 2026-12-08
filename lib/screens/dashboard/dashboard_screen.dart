@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/product_provider.dart';
 import '../../providers/client_provider.dart';
 import '../../providers/facility_provider.dart';
+import '../../models/client.dart';
 import '../../providers/debt_provider.dart';
 
 import '../../services/auth_service.dart';
@@ -520,6 +521,9 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
   bool _isPeriodLoading = false;
   String? _lastLoadedFacilityId;
 
+  // BE1c-2a: the newest Dashboard search; an older one stops before its query.
+  int _searchTicket = 0;
+
   // The Recent Activity feed's stream, kept per facility and role. It used to
   // be built inline on every rebuild, handing the StreamBuilder a brand-new
   // stream each time.
@@ -574,7 +578,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     final anySale = (!_isPeriodLoading && _periodTotals.totalSales > 0) || (days?.sales.any((v) => v > 0) ?? false);
     final bool? hasSales = anySale ? true : (_isPeriodLoading || days == null ? null : false);
     final bool? hasProducts = products.loaded ? products.products.isNotEmpty : null;
-    final bool? hasClients = clients.hasLoaded ? clients.clients.isNotEmpty : null;
+    final bool? hasClients = clients.hasLoaded ? clients.totalClients > 0 : null;
     final ready = facilityId != null && ui.loaded && hasSales != null && hasProducts != null && hasClients != null;
     if (!ready) return (items: const <HomeSetupItem>[], ready: false);
     final decision = homeSetupFor(
@@ -1442,13 +1446,13 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
                                       ),
                                       SummaryCard(
                                         title: context.l10n.clients_total,
-                                        value: '${clientProvider.clients.length}',
+                                        value: '${clientProvider.totalClients}',
                                         icon: AppIcons.clients.filled,
                                         color: context.colors.accent,
                                         shadow: true,
                                         subtitle: context.l10n.dashboard_asOfNow,
                                         trend: KpiTrend(
-                                          currentValue: clientProvider.clients.length.toDouble(),
+                                          currentValue: clientProvider.totalClients.toDouble(),
                                           previousValue:
                                               (_previousSnapshot?['totalClients'] as num?)?.toDouble() ?? 0,
                                           higherIsBetter: true,
@@ -1843,7 +1847,7 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
           totals: _periodTotals,
           productValue: products.totalProductValue,
           outstanding: debts.totalOutstanding(),
-          clients: clients.clients.length,
+          clients: clients.totalClients,
           loading: _isPeriodLoading,
         ),
         isAdmin: () => role.isAdmin,
@@ -1928,13 +1932,30 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
     );
   }
 
+  /// A client found by the Dashboard search. LAY6a: opens Clients in the
+  /// shell's content on a wide window (Clients highlighted, Back returns where
+  /// you were); pushed when there is no shell.
+  _DashboardSearchResult _clientSearchResult(Client c, String subtitle) => _DashboardSearchResult(
+        title: c.name,
+        subtitle: subtitle,
+        icon: Icons.person_outline,
+        onTap: () {
+          final shell = _shellKey.currentState;
+          if (shell != null) {
+            shell.openInContent(const ClientsScreen(), highlight: AppDestination.clients);
+          } else {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const ClientsScreen()));
+          }
+        },
+      );
+
   /// The top bar's product and client search (moved out of _buildTopBar in
   /// LAY2 so the narrow bar can open it in a dialog). [onPicked] runs before
   /// a result opens (the dialog closes itself).
   Widget _buildSearchField(BuildContext context, {VoidCallback? onPicked}) {
     return Autocomplete<_DashboardSearchResult>(
       displayStringForOption: (r) => r.title,
-      optionsBuilder: (textEditingValue) {
+      optionsBuilder: (textEditingValue) async {
         final query = textEditingValue.text.trim().toLowerCase();
         if (query.isEmpty) return const Iterable<_DashboardSearchResult>.empty();
 
@@ -1962,24 +1983,26 @@ class _DashboardScreenState extends State<DashboardScreen> with WidgetsBindingOb
             ));
           }
         }
-        for (final c in clientProvider.clients) {
-          if (c.name.toLowerCase().contains(query) || c.phone.contains(query)) {
-            results.add(_DashboardSearchResult(
-              title: c.name,
-              subtitle: context.l10n.dashboard_searchClient(c.phone),
-              icon: Icons.person_outline,
-              // LAY6a: in the shell's content on a wide window (Clients highlighted,
-              // Back returns where you were); pushed when there is no shell.
-              onTap: () {
-                final shell = _shellKey.currentState;
-                if (shell != null) {
-                  shell.openInContent(const ClientsScreen(), highlight: AppDestination.clients);
-                } else {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => const ClientsScreen()));
-                }
-              },
-            ));
+        // BE1c-2a (owner decision): clients by a server prefix search on the
+        // name or the phone, as the Clients screen's search, after a pause in
+        // typing; no longer every client held in memory ("contains").
+        final facilityId = Provider.of<FacilityProvider>(context, listen: false).selectedFacilityId;
+        final clientSubtitle = context.l10n.dashboard_searchClient;
+        final room = 8 - results.length;
+        final ticket = ++_searchTicket;
+        var clients = const <Client>[];
+        if (facilityId != null && room > 0) {
+          await Future<void>.delayed(AppTimeouts.searchDebounce);
+          if (ticket != _searchTicket || !mounted) return results.take(8);
+          try {
+            clients = await clientProvider.searchClientsByNameOrPhone(facilityId, query, limit: room);
+          } catch (e) {
+            debugPrint('Dashboard client search failed: $e');
           }
+          if (!mounted) return results.take(8);
+        }
+        for (final c in clients) {
+          results.add(_clientSearchResult(c, clientSubtitle(c.phone)));
         }
         return results.take(8);
       },

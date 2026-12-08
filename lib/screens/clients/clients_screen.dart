@@ -84,6 +84,17 @@ class _ClientsScreenState extends State<ClientsScreen> {
   final Map<String, Future<(int, double)>> _clientStatsFutureById = {};
   String? _facilityId;
 
+  // BE1c-2a: whether this screen has asked for the cards' two extra figures
+  // (ClientProvider.loadCardExtras): the wide cards when first drawn, the
+  // phone when its summary opens, so a phone opens with no reads for them.
+  bool _cardExtrasAsked = false;
+
+  void _askCardExtras(ClientProvider provider) {
+    if (_cardExtrasAsked) return;
+    _cardExtrasAsked = true;
+    unawaited(provider.loadCardExtras());
+  }
+
   // PH5b: the phone's details page is a route of its own, which this
   // State's setState does not rebuild; the page listens to this instead (the
   // Save / Share button's spinner).
@@ -103,7 +114,8 @@ class _ClientsScreenState extends State<ClientsScreen> {
 
     if (facilityId != null && facilityId.isNotEmpty && facilityId != _facilityId) {
       _facilityId = facilityId;
-      Provider.of<ClientProvider>(context, listen: false).listenToClients(facilityId);
+      _cardExtrasAsked = false;
+      Provider.of<ClientProvider>(context, listen: false).listenToClientCounts(facilityId);
       _openClientsListSession();
       _newRecordsCheckTimer ??= Timer.periodic(
         AppTimeouts.newRecordsPoll,
@@ -166,46 +178,31 @@ class _ClientsScreenState extends State<ClientsScreen> {
     _openClientsListSession();
   }
 
-  /// The cards' figures, from every client (ClientProvider.clients); the
-  /// phone's summary sheet shows the same (PH5b).
-  ({int newThisMonth, String mostActiveType, double mostActivePercent, Client? lastAdded}) _metrics(List<Client> allClients) {
-    final now = AppClock.now();
-    final newThisMonth = allClients
-        .where((c) => c.createdAt != null && c.createdAt!.year == now.year && c.createdAt!.month == now.month)
-        .length;
-
-    final typeCounts = <String, int>{};
-    for (final c in allClients) {
-      final types = c.types.isNotEmpty ? c.types : [kClientTypeOther];
-      for (final t in types) {
-        typeCounts[t] = (typeCounts[t] ?? 0) + 1;
-      }
-    }
-    String mostActiveType = '-';
-    double mostActivePercent = 0;
-    if (typeCounts.isNotEmpty && allClients.isNotEmpty) {
-      final top = typeCounts.entries.reduce((a, b) => a.value >= b.value ? a : b);
-      mostActiveType = top.key;
-      mostActivePercent = (top.value / allClients.length) * 100;
-    }
-
-    Client? lastAdded;
-    for (final c in allClients) {
-      if (c.createdAt == null) continue;
-      if (lastAdded == null || c.createdAt!.isAfter(lastAdded.createdAt!)) lastAdded = c;
-    }
-    return (newThisMonth: newThisMonth, mostActiveType: mostActiveType, mostActivePercent: mostActivePercent, lastAdded: lastAdded);
+  /// The cards' figures (the phone's summary sheet shows the same, PH5b).
+  /// BE1c-2a: from the facility's client counts and two small queries
+  /// (ClientProvider), no longer from every client held in memory.
+  ({int total, int newThisMonth, String mostActiveType, double mostActivePercent, Client? lastAdded}) _metrics(
+      ClientProvider provider) {
+    final top = provider.counts?.mostActive;
+    return (
+      total: provider.totalClients,
+      newThisMonth: provider.newThisMonth ?? 0,
+      mostActiveType: top?.type ?? '-',
+      mostActivePercent: top?.percent ?? 0,
+      lastAdded: provider.lastAdded,
+    );
   }
 
-  Widget _buildMetricsRow(List<Client> allClients) {
-    final (:newThisMonth, :mostActiveType, :mostActivePercent, :lastAdded) = _metrics(allClients);
+  Widget _buildMetricsRow(ClientProvider provider) {
+    _askCardExtras(provider);
+    final (:total, :newThisMonth, :mostActiveType, :mostActivePercent, :lastAdded) = _metrics(provider);
 
     // POL6: flat cards of one height (their own, not a fixed 96).
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: _metricCard(context.l10n.clients_total, '${allClients.length}', context.l10n.clients_allTime)),
+          Expanded(child: _metricCard(context.l10n.clients_total, '$total', context.l10n.clients_allTime)),
           const SizedBox(width: AppSpacing.s12),
           Expanded(child: _metricCard(context.l10n.clients_newThisMonth, '$newThisMonth', null)),
           const SizedBox(width: AppSpacing.s12),
@@ -214,7 +211,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
               context.l10n.clients_mostActiveType,
               // A stored client type, shown by its label ('-' when there are no clients).
               mostActiveType == '-' ? mostActiveType : context.l10n.clientTypeLabel(mostActiveType),
-              allClients.isEmpty ? null : context.l10n.clients_percentOfClients(mostActivePercent.toStringAsFixed(0)),
+              total == 0 ? null : context.l10n.clients_percentOfClients(mostActivePercent.toStringAsFixed(0)),
             ),
           ),
           const SizedBox(width: AppSpacing.s12),
@@ -705,7 +702,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(AppSpacing.s16, AppSpacing.s16, AppSpacing.s16, 0),
-                child: _buildMetricsRow(provider.clients),
+                child: _buildMetricsRow(provider),
               ),
               Padding(
                 padding: const EdgeInsets.all(AppSpacing.s16),
@@ -938,12 +935,17 @@ class _ClientsScreenState extends State<ClientsScreen> {
   }
 
   /// Every card as a row; a card's second line goes under its label.
-  void _showSummary(List<Client> allClients) {
+  Future<void> _showSummary(ClientProvider provider) async {
+    if (!_cardExtrasAsked) {
+      _cardExtrasAsked = true;
+      await provider.loadCardExtras();
+      if (!mounted) return;
+    }
     final l10n = context.l10n;
-    final m = _metrics(allClients);
+    final m = _metrics(provider);
     final hasType = m.mostActiveType != '-';
     showPhoneSummarySheet(context, period: l10n.clients_title, rows: [
-      ('${l10n.clients_total}\n${l10n.clients_allTime}', '${allClients.length}'),
+      ('${l10n.clients_total}\n${l10n.clients_allTime}', '${m.total}'),
       (l10n.clients_newThisMonth, '${m.newThisMonth}'),
       (
         hasType
@@ -1045,8 +1047,8 @@ class _ClientsScreenState extends State<ClientsScreen> {
             PhoneAppliedFilter(l10n.common_filterValue(l10n.common_type, _phoneTypeLabel(_selectedType)),
                 () => _setPhoneFilters(type: 'All')),
         ],
-        summaryLine: l10n.phoneList_clientsSummaryLine(provider.clients.length),
-        onSummary: () => _showSummary(provider.clients),
+        summaryLine: l10n.phoneList_clientsSummaryLine(provider.totalClients),
+        onSummary: () => _showSummary(provider),
         banner: controller.newRecordsAvailable > 0 ? _buildNewRecordsBanner(controller) : null,
         items: controller.loadedItems,
         idOf: (c) => c.id,
