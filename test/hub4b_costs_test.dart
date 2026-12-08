@@ -28,7 +28,8 @@ void main() {
     for (final banned in _readsOrListens) {
       expect(body.contains(banned), isFalse, reason: '_homeSetup has $banned');
     }
-    for (final held in ['_homeDays', '_periodTotals.totalSales', 'products.products', 'clients.clients']) {
+    // BE1c-2a: clients.totalClients is held too (the client counter's listener).
+    for (final held in ['_homeDays', '_periodTotals.totalSales', 'products.products', 'clients.totalClients']) {
       expect(body, contains(held));
     }
   });

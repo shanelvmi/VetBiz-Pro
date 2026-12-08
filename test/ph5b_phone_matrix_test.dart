@@ -16,6 +16,7 @@ import 'package:vetbiz_pro/screens/transactions/transactions_screen.dart';
 
 import 'helpers/counting_firestore.dart';
 import 'helpers/ph5b_finders.dart';
+import 'helpers/counter_seed.dart';
 import 'helpers/ph5b_seed.dart';
 import 'helpers/phone_list_harness.dart';
 import 'helpers/screen_size_matrix.dart';
@@ -33,6 +34,9 @@ final _fuel = Ph5Tx('t2', ph5When(0, minutes: 9), description: 'Fuel for the car
 
 Future<void> _seed(dynamic fs) async {
   await ph5SeedClients(fs, [_client, _amina]);
+  // BE1c-2a: the client counter the server would build (here, not in the
+  // shared seed: PH6's saved-forms tests compare the whole database).
+  await seedClientCounter(fs);
   await ph5SeedDebts(fs, [Ph5Debt('d1', 'c1', ph5When(45), matrixBigAmount), Ph5Debt('d2', 'c2', ph5When(45), 45000)]);
   await ph5SeedPayments(fs, [_payment, _aminaPaid]);
   await ph5SeedTransactions(fs, [_tx, _fuel]);
