@@ -7,6 +7,10 @@ Format: file, line, value, what it seems to be for.
 
 For step 2R. Each needs before/after screenshots first; the owner's leanings are noted, not decided.
 
+### Raised in BE1c-3 (one free trial per person; English kept as it was)
+
+- **`register_benefitTrial`, "Every new facility starts with a trial period"** (the register screen). Still true for the facilities created at registration, but since BE1c-3 a facility added later gets the rest of the owner's one trial, or none once it has ended. Owner to decide a rewording (for example "Your facilities start with a free trial"); `faq_startA` ("Your facility starts with a trial") is still true.
+
 ### Raised in PAGE2 (Clients, Products, Stock Store; English kept as it was)
 
 - ~~**`clients_searchingNote` is no longer shown.**~~ **Closed PAGE2c:** retired (removed from both ARB files; nothing used it). "Searching by name (across all types)" sat under the PC/tablet search; the search now finds a name or a phone and keeps the type filter, so the note would be wrong. Nothing else uses the key (it stays in the ARB). Reword and bring back, or retire it?
