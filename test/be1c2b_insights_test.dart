@@ -186,5 +186,5 @@ void main() {
       expect(large.screen, 92);
       expect(large.screen, lessThan(large.rawBefore));
     });
-  }, skip: 'pendingBE1c2b: the screen reads the summaries from the next commit');
+  });
 }

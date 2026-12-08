@@ -3,7 +3,8 @@
 // a 48 px target in the header's row, clear of the dots and the switch at
 // every phone width, in English and Kiswahili; a tap opens Insights through
 // the panel tile. The Visit activity donut's services come through the
-// shared InsightsDataLoader (one read per window, shared with Insights).
+// shared InsightsDataLoader (one read per window). BE1c-2b: Insights no
+// longer shares it; it reads the day summaries (InsightsSummaryLoader).
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -55,12 +56,13 @@ void main() {
       expect(dash, contains('onInsights: () => runHubTile(homeContext, HubTile.insights, onDone: _returnToHome),'));
     });
 
-    test('the donut reads its services through the shared loader, as Insights does (no second read)', () {
+    test('the donut reads its services through the shared loader; Insights reads the summaries', () {
       expect(dash, contains('InsightsDataLoader.shared\n          .services(facilityId, days: r.days)'));
       final insights = File('lib/screens/dashboard/insights_screen.dart').readAsStringSync();
-      // UX1b: Insights reads the 30-day window, Home's 30d one (one cache key).
-      expect(insights, contains('loader.services(facilityId, now: now, days: AppRanges.month.inDays)'));
-      expect(insights, contains('final loader = InsightsDataLoader.shared;'));
+      // BE1c-2b: Insights' 30-day charts come from the day summaries, not
+      // the raw window Home's pages read.
+      expect(insights, contains('InsightsSummaryLoader.shared'));
+      expect(insights, isNot(contains('InsightsDataLoader')));
     });
   });
 }

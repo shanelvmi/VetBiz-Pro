@@ -13,6 +13,7 @@ import '../providers/subscription_provider.dart';
 import '../providers/user_role_provider.dart';
 import '../services/home_chart_data.dart';
 import '../services/insights_data_loader.dart';
+import '../services/insights_summary_loader.dart';
 
 /// Resets every provider that holds data tied to a specific signed-in
 /// user or facility - call this on logout AND on facility switch, before
@@ -38,4 +39,6 @@ void resetAllUserProviders(BuildContext context) {
   // HUB2: the chart and Insights reads kept for the session.
   HomeChartLoader.shared.clear();
   InsightsDataLoader.shared.clear();
+  // BE1c-2b: Insights' charts, from the summaries.
+  InsightsSummaryLoader.shared.clear();
 }

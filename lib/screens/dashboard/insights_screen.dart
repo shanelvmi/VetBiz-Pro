@@ -6,7 +6,7 @@ import 'package:fl_chart/fl_chart.dart';
 import '../../providers/facility_provider.dart';
 import '../../providers/debt_provider.dart';
 import '../../services/dashboard_summary_service.dart';
-import '../../services/insights_data_loader.dart';
+import '../../services/insights_summary_loader.dart';
 import '../../services/service_breakdown.dart';
 import '../../widgets/summary_card.dart' show KpiTrend;
 import '../../widgets/shell/app_shell.dart';
@@ -131,70 +131,31 @@ class _InsightsScreenState extends State<InsightsScreen> {
     _trendStart = today.subtract(AppRanges.insightsTrendBack);
     // UX1b: the trend chart shows 14 days, but Top 5 products and the
     // services donut are titled "Last 30 Days" and read only 14 before (a
-    // service 15 to 30 days old was missing). Both reads are now the 30-day
-    // window, the same one Home's 30d Product movement and Visit activity
-    // pages read (shared, kept for the session); the trend still counts only
-    // its 14 days from _trendStart.
+    // service 15 to 30 days old was missing). Both are the 30-day window;
+    // the trend still counts only its 14 days from _trendStart.
 
     try {
-      // HUB2: the same two reads, through the loader Home's Product movement
-      // page shares: kept for the session, so a second visit (or Home
-      // first) costs nothing.
-      Future<List<List<Map<String, dynamic>>>> read(InsightsDataLoader loader) =>
-          Future.wait([
-            loader.sales(facilityId, now: now, days: AppRanges.month.inDays),
-            loader.services(facilityId, now: now, days: AppRanges.month.inDays),
-          ]);
-      final loader = InsightsDataLoader.shared;
-      // POL2: a test's fake Firestore gets its own loader; the app always
-      // reads through the shared one.
-      final results = await read(widget.firestore == null ? loader : InsightsDataLoader(firestore: widget.firestore));
-      final salesDocs = results[0];
-      final servicesDocs = results[1];
-
-      final dailyTotals = List<double>.filled(14, 0.0);
-      final productRevenue = <String, double>{};
-
-      for (final data in salesDocs) {
-        final timestampField = data['timestamp'];
-        final timestamp = timestampField is Timestamp ? timestampField.toDate() : null;
-        final totalAmount = (data['totalAmount'] as num?)?.toDouble() ?? 0.0;
-
-        if (timestamp != null) {
-          final day = DateTime(timestamp.year, timestamp.month, timestamp.day);
-          final dayIndex = day.difference(_trendStart).inDays;
-          if (dayIndex >= 0 && dayIndex < 14) {
-            dailyTotals[dayIndex] += totalAmount;
-          }
-        }
-
-        final items = data['items'] as List<dynamic>? ?? [];
-        for (final item in items) {
-          if (item is! Map) continue;
-          final name = (item['name'] as String?) ?? 'Unknown';
-          final qty = (item['quantity'] as num?)?.toDouble() ?? 0.0;
-          final unitPrice = (item['unitPrice'] as num?)?.toDouble() ?? 0.0;
-          final discount = (item['discount'] as num?)?.toDouble() ?? 0.0;
-          final revenue = (qty * unitPrice) - discount;
-          productRevenue[name] = (productRevenue[name] ?? 0) + revenue;
-        }
-      }
+      // BE1c-2b: from the day summaries and their breakdowns (about 120
+      // documents whatever the number of sales) instead of every sale and
+      // service of the month; a day the summaries can't answer is read raw,
+      // so the figures are the raw reading's (InsightsSummaryLoader). Kept
+      // for the session, as before. POL2: a test's fake Firestore gets its
+      // own loader; the app always reads through the shared one.
+      final loader = widget.firestore == null ? InsightsSummaryLoader.shared : InsightsSummaryLoader(firestore: widget.firestore);
+      final charts = await loader.load(facilityId, now: now);
 
       // HUB4: the one breakdown Home's Visit activity donut shares (top 5
       // by revenue, then the rest as "Other"); the donut here draws revenue
       // and, as before, leaves out a rest that earned nothing.
       final serviceBreakdown = [
-        for (final s in serviceBreakdownOf(servicesDocs))
+        for (final s in charts.services)
           if (!s.tail || s.revenue > 0) MapEntry(s.key, s.revenue),
       ];
 
-      final sortedProducts = productRevenue.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
-
       if (mounted) {
         setState(() {
-          _dailyTotals = dailyTotals;
-          _topProducts = sortedProducts.take(5).toList();
+          _dailyTotals = charts.dailyTotals;
+          _topProducts = charts.topProducts;
           _serviceBreakdown = serviceBreakdown;
           _isLoading = false;
         });

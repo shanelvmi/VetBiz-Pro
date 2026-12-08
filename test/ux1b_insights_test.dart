@@ -18,6 +18,7 @@ import 'package:vetbiz_pro/widgets/shell/app_shell.dart';
 import 'package:vetbiz_pro/widgets/shell/page_header.dart';
 
 import 'helpers/fake_firestore.dart' show testFacilityId;
+import 'helpers/insights_summary_seed.dart';
 import 'helpers/phone_list_harness.dart';
 import 'helpers/screen_size_matrix.dart';
 
@@ -40,6 +41,8 @@ Future<void> Function(FirebaseFirestore) _service(int daysAgo, num amount) => (f
       final at = Timestamp.fromDate(AppClock.now().subtract(Duration(days: daysAgo)));
       await fs.collection(Collections.facilities).doc(testFacilityId).collection(Collections.services).add(
           {'name': 'Vaccination', 'totalAmount': amount, 'serviceDate': at, 'timestamp': at});
+      // BE1c-2b: what the summary trigger writes beside it (Insights reads it).
+      await seedInsightsSummaries(fs);
     };
 
 Future<void> _pumpInShell(WidgetTester tester, Size size, double sidebar,
