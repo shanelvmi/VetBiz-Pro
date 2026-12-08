@@ -115,6 +115,7 @@ describe("BE1b-3: through index.js", () => {
       id: "c1", time: new Date().toISOString(), params: { facilityId: F, saleId: "S9" },
       data: { before: { exists: false, data: () => undefined }, after: { exists: true, data: () => ({ ...SALE }) } },
     });
-    assert.equal(count(index.db, fpath("dailySummaries")), 1);
+    // BE1c-2b: the day's Insights breakdown (breakdown_{day}) sits beside it.
+    assert.deepEqual(index.db.all(fpath("dailySummaries")).sort(), ["2026-12-01", "breakdown_2026-12-01"]);
   });
 });

@@ -319,6 +319,24 @@ async function skipsBecauseOfDeletion(facilityId, event, triggerName) {
 // The day is the East Africa day (dayKeyEAT), BE1b-2.
 // ---------------------------------------------------------------------------
 
+// BE1c-2b: the Insights breakdowns of the days a change touches
+// (breakdowns.js), read in [tx] and written whole in the same commit as the
+// day summary, under the same marker. The reads come before any write, as a
+// transaction requires: a plan returns its writes and applyOncePerEvent
+// makes them after.
+const breakdowns = require("./breakdowns");
+
+async function breakdownWrites(kind, tx, facilityId, event, before, after, beforeDay, afterDay) {
+  const col = db.collection("facilities").doc(facilityId).collection(breakdowns.KINDS[kind].summaries);
+  const current = {};
+  for (const day of new Set([before && beforeDay, after && afterDay].filter(Boolean))) {
+    const snap = await tx.get(col.doc(breakdowns.docId(day)));
+    current[day] = snap.exists ? snap.data() : null;
+  }
+  const docs = breakdowns.planChange(kind, { before, after, beforeDay, afterDay, current, event, facilityId });
+  return Object.entries(docs).map(([day, data]) => ({ ref: col.doc(breakdowns.docId(day)), data, replace: true }));
+}
+
 function dayKeyFor(saleData) {
   if (!saleData || !saleData.timestamp) return null;
   return dayKeyEAT(saleData.timestamp);
@@ -361,7 +379,7 @@ exports.updateDailySalesSummary = onDocumentWritten(
 
       const beforeDay = dayKeyFor(before);
       const afterDay = dayKeyFor(after);
-      const writes = [];
+      const writes = await breakdownWrites("sales", tx, facilityId, event, before, after, beforeDay, afterDay);
 
       // Reverse the old contribution (covers both update and delete).
       if (before && beforeDay) {
@@ -496,7 +514,7 @@ exports.updateDailyServiceSummary = onDocumentWritten(
 
       const beforeDay = serviceDayKeyFor(before);
       const afterDay = serviceDayKeyFor(after);
-      const writes = [];
+      const writes = await breakdownWrites("services", tx, facilityId, event, before, after, beforeDay, afterDay);
 
       if (before && beforeDay) {
         writes.push({

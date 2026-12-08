@@ -21,10 +21,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { loadIndexWithFakes } = require("./fake_admin");
 const { FakeTimestamp } = require("./fake_firestore");
-// Committed before the engine: skipped until functions/breakdowns.js and the
-// rebuild callable land.
-const ENGINE = fs.existsSync(path.join(__dirname, "..", "breakdowns.js"));
-const b = ENGINE ? require("../breakdowns") : null;
+const b = require("../breakdowns");
+// Committed before the rebuild callable: skipped until it lands.
 const pending = (ready) => (ready ? false : "pendingBE1c2b");
 
 class FakeAuth {}
@@ -112,7 +110,7 @@ async function runFixture() {
   await change("services", "v02", byId("services", "v02"));
 }
 
-describe("BE1c-2b: the shared fixture through the triggers", { skip: pending(ENGINE) }, () => {
+describe("BE1c-2b: the shared fixture through the triggers", () => {
   test("gives the documents the app's parity test reads", async () => {
     await runFixture();
     const got = summaries();
@@ -141,7 +139,7 @@ describe("BE1c-2b: the shared fixture through the triggers", { skip: pending(ENG
   });
 });
 
-describe("BE1c-2b: archive, wipe, caps", { skip: pending(ENGINE) }, () => {
+describe("BE1c-2b: archive, wipe, caps", () => {
   test("an archived sale is not subtracted", async () => {
     fresh();
     await change("sales", "s07", byId("sales", "s07"));
