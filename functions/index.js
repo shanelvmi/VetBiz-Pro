@@ -753,6 +753,27 @@ exports.rebuildInsightsDays = onCall(CALLABLE_OPTIONS, async (request) => {
   return { days: result };
 });
 
+// BE1c-2b: what last night's counter check found for one facility, for the
+// operator console. _jobs has no rule (server-only), so the console asks
+// here instead of reading it. Platform Admin only; reads one document.
+// { day, checked, mismatch }: checked is false while the night's job has not
+// reached the facility; mismatch is null when the counters agreed.
+exports.getCounterCheck = onCall(CALLABLE_OPTIONS, async (request) => {
+  const caller = signedIn(request);
+  const facilityId = facilityIdOf(request);
+  const platformAdminDoc = await db.collection("platform_admins").doc(caller.uid).get();
+  if (!platformAdminDoc.exists) {
+    throw new HttpsError("permission-denied", "Only a Platform Admin can see the counter check.");
+  }
+  const job = await db.collection("_jobs").doc(SNAPSHOT_JOB).get();
+  const data = job.exists ? job.data() : {};
+  return {
+    day: data.day || null,
+    checked: Boolean(data.done && data.done[facilityId] === true),
+    mismatch: (data.counterCheck && data.counterCheck[facilityId]) || null,
+  };
+});
+
 // ---------------------------------------------------------------------------
 // Archiving for Services: same pattern as archiveOldSales - keeps the live
 // `services` subcollection small as it grows (especially with multiple
@@ -961,10 +982,17 @@ async function snapshotFacility(facilityId, day) {
   const sellableStock = {};
   let stockBytes = 0;
   let last = null;
+  // BE1c-2b: the counter check (checkFacilityCounters) counts the products
+  // as they go by, and reads the product counter before and after them.
+  const statsCol = facilityRef.collection(counters.COUNTERS);
+  const productStatsBefore = await readQuietly(statsCol.doc(counters.PRODUCT_STATS));
+  const productsCounted = { total: 0, sellable: 0, lowStock: 0 };
   for (;;) {
     let page = facilityRef.collection("products").limit(PRODUCT_PAGE);
     if (last) page = page.startAfter(last);
     const productsSnap = await page.get();
+    const pageCounts = counters.KINDS.products.totals(productsSnap.docs);
+    for (const k of Object.keys(productsCounted)) productsCounted[k] += pageCounts[k];
     productsSnap.docs.forEach((doc) => {
       const d = doc.data();
       const stockQty = Number(d.stockQty) || 0;
@@ -984,6 +1012,11 @@ async function snapshotFacility(facilityId, day) {
   ]);
   const totalOutstanding = debtsSum.data().total || 0;
   const totalClients = clientsCountSnap.data().count;
+  const [productStatsAfter, clientStats] = await Promise.all([
+    readQuietly(statsCol.doc(counters.PRODUCT_STATS)),
+    readQuietly(statsCol.doc(counters.CLIENT_STATS)),
+  ]);
+  const check = counters.checkCounters({ productStatsBefore, productStatsAfter, productsCounted, clientStats, clientsCounted: totalClients });
 
   await facilityRef.collection("dailySnapshots").doc(day).set({
     totalProductValue,
@@ -999,7 +1032,7 @@ async function snapshotFacility(facilityId, day) {
       recordedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     await removeStaleStockParts(stockRef, day, 0);
-    return;
+    return check;
   }
   const parts = [];
   let part = {};
@@ -1025,6 +1058,18 @@ async function snapshotFacility(facilityId, day) {
   }
   await removeStaleStockParts(stockRef, day, parts.length);
   await stockRef.doc(day).delete();
+  return check;
+}
+
+// BE1c-2b: a counter read for the check. A failed read is not the
+// snapshot's failure: the check says so and the snapshot goes on.
+async function readQuietly(ref) {
+  try {
+    const snap = await ref.get();
+    return { exists: snap.exists, data: snap.exists ? snap.data() : null };
+  } catch (error) {
+    return { error: String((error && error.message) || error) };
+  }
 }
 
 // ONE ATTEMPT PER RUN (BE1b-4). A facility gets SNAPSHOT_MAX_ATTEMPTS runs
@@ -1111,9 +1156,19 @@ exports.recordDailySnapshots = onSchedule(
     }
 
     try {
-      await snapshotFacility(facilityId, today);
+      const check = await snapshotFacility(facilityId, today);
       job.done[facilityId] = true;
-      await jobRef.update({ [`done.${facilityId}`]: true });
+      // BE1c-2b: a counter that disagrees with the real figures is logged as
+      // ONE structured line and kept in this job document (counterCheck, read
+      // by the console through getCounterCheck). Never repaired here: the
+      // owner decides (rebuildFacilityCounters). A done facility is not
+      // looked at again the same day, so the line is written once.
+      const update = { [`done.${facilityId}`]: true };
+      if (check) {
+        update[`counterCheck.${facilityId}`] = check;
+        console.error(JSON.stringify({ message: "counter check: mismatch", job: SNAPSHOT_JOB, day: today, facilityId, ...check }));
+      }
+      await jobRef.update(update);
     } catch (error) {
       job.attempts[facilityId] = await countFailedAttempt(jobRef, today, facilityId, runId);
       console.error(`Error recording daily snapshot for facility ${facilityId} (attempt ${job.attempts[facilityId]}):`, error);

@@ -173,7 +173,44 @@ function countedByRebuild(event, rebuiltAt) {
   return at !== null && built !== null && at <= built;
 }
 
+// ---------------------------------------------------------------- the check
+
+// BE1c-2b: the nightly check (recordDailySnapshots). The job already reads
+// every product (in pages) and counts the clients (count()), so the real
+// figures cost nothing more; the counters are three point reads: the product
+// counter before and after the pages, the client counter once.
+// Returns null when nothing disagrees, else { products?, clients? }, each
+// { counter, counted }. Not compared (so never reported):
+//   - a counter not built yet (no rebuiltAt), or one that could not be read;
+//   - the product counter when it changed while the pages were read (a sale
+//     at midnight): its figures and the pages' are from different moments.
+// A change whose trigger has not run yet can still show as a mismatch for
+// one night; the owner rebuilds when it is there two nights running.
+const PRODUCT_FIELDS = ["total", "sellable", "lowStock"];
+const builtData = (read) => (read && read.exists && read.data && read.data.rebuiltAt ? read.data : null);
+const pick = (data, fields) => Object.fromEntries(fields.map((f) => [f, num(data[f])]));
+
+function checkCounters({ productStatsBefore, productStatsAfter, productsCounted, clientStats, clientsCounted }) {
+  const out = {};
+  const before = builtData(productStatsBefore);
+  const after = builtData(productStatsAfter);
+  if (before && after) {
+    const was = pick(before, PRODUCT_FIELDS);
+    const is = pick(after, PRODUCT_FIELDS);
+    const counted = pick(productsCounted, PRODUCT_FIELDS);
+    if (JSON.stringify(was) === JSON.stringify(is) && JSON.stringify(is) !== JSON.stringify(counted)) {
+      out.products = { counter: is, counted };
+    }
+  }
+  const clients = builtData(clientStats);
+  if (clients && num(clients.total) !== clientsCounted) {
+    out.clients = { counter: { total: num(clients.total) }, counted: { total: clientsCounted } };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 module.exports = {
+  checkCounters,
   COUNTERS,
   PRODUCT_STATS,
   CLIENT_STATS,
