@@ -33,7 +33,7 @@ const CALLABLES = [
   "createInviteCode", "reassignAssistant", "removeAssistantFromFacility", "setAssistantStatus",
   "platformSetUserStatus", "syncFacilityDetails", "revokeAllSessions", "platformRemoveUser",
   "wipeFacilityData", "deleteFacility", "deleteOwnFacility", "rebuildFacilityCounters",
-  "rebuildInsightsDays", "getCounterCheck",
+  "rebuildInsightsDays", "getCounterCheck", "manageTrialKeys",
 ];
 
 const SHIPPED = "const APP_CHECK_ENFORCE = false;";
@@ -134,11 +134,13 @@ describe("App Check as shipped (monitor: enforcement off)", () => {
     const src = fs.readFileSync(path.join(__dirname, "..", "index.js"), "utf8");
     const uses = [...src.matchAll(/onCall\(([A-Z_]+|\{[^}]*\})/g)].map((m) => m[1]);
     assert.ok(uses.length > 0);
-    for (const used of uses) assert.ok(["CALLABLE_OPTIONS", "DELETION_OPTIONS"].includes(used), `onCall(${used}`);
+    for (const used of uses) assert.ok(["CALLABLE_OPTIONS", "DELETION_OPTIONS", "TRIAL_KEY_OPTIONS"].includes(used), `onCall(${used}`);
+    // BE1c-3: the trial-key callables add only their secret.
+    assert.match(src, /const TRIAL_KEY_OPTIONS = \{ \.\.\.CALLABLE_OPTIONS, secrets: \[TRIAL_KEY_SECRET\] \};/);
     assert.match(src, /const DELETION_OPTIONS = \{ \.\.\.CALLABLE_OPTIONS,/);
   });
 
-  test("these are all 19 callables", () => {
+  test("these are all 20 callables", () => {
     const callables = Object.keys(index.exported).filter((n) => index.exported[n].__endpoint && index.exported[n].__endpoint.callableTrigger);
     assert.deepEqual([...callables].sort(), [...CALLABLES].sort());
   });

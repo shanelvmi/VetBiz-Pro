@@ -1666,6 +1666,16 @@ exports.notifyOnProductStatusChange = onDocumentUpdated(
 // choosing their own trial length.
 // ---------------------------------------------------------------------------
 const { randomInt } = require("crypto");
+const { defineSecret } = require("firebase-functions/params");
+
+// BE1c-3: the key of the trial-limit hashes (trial_keys.js). A Functions
+// secret the owner sets once (docs/BE1C3_DEPLOY.md), never in the repo, and
+// bound ONLY to the two callables that hash: registerOwner and
+// manageTrialKeys. Without it they refuse rather than store a plain hash.
+const TRIAL_KEY_SECRET = defineSecret("TRIAL_KEY_SECRET");
+// The runtime puts a bound secret in the environment (what .value() reads).
+const trialSecret = () => process.env.TRIAL_KEY_SECRET || "";
+const TRIAL_KEY_OPTIONS = { ...CALLABLE_OPTIONS, secrets: [TRIAL_KEY_SECRET] };
 // onCall, HttpsError: required at the top of the file (BE1b-4).
 
 // WHERE THESE RUN. The database lives in africa-south1 (Johannesburg), and each
@@ -1693,6 +1703,7 @@ const membership = require("./membership").create({
   Timestamp: admin.firestore.Timestamp,
   HttpsError,
   randomInt,
+  trialSecret,
 });
 
 // membership.js takes (data, context); a 2nd gen callable receives one request
@@ -1702,8 +1713,8 @@ const membership = require("./membership").create({
 // ipHash (P1): the invite-code rate limit counts a caller with no account by
 // IP. Only the hash is passed on; the raw address never leaves this adapter.
 const { hashIp } = require("./membership").helpers;
-function membershipCallable(name) {
-  return onCall(CALLABLE_OPTIONS, (request) =>
+function membershipCallable(name, options = CALLABLE_OPTIONS) {
+  return onCall(options, (request) =>
     membership[name](request.data, {
       auth: request.auth,
       ipHash: hashIp(request.rawRequest && request.rawRequest.ip),
@@ -1715,12 +1726,24 @@ function membershipCallable(name) {
 // invite code before the person has an account. Answers only whether the
 // code works, and the facility's name and type - never its id.
 exports.checkInviteCode = membershipCallable("checkInviteCode");
-exports.registerOwner = membershipCallable("registerOwner");
+exports.registerOwner = membershipCallable("registerOwner", TRIAL_KEY_OPTIONS);
 exports.joinWithInvite = membershipCallable("joinWithInvite");
 // For someone already registered who has no facility any more (removed from
 // theirs): ask to join another with a fresh invite code.
 exports.joinFacilityWithInvite = membershipCallable("joinFacilityWithInvite");
 exports.addFacility = membershipCallable("addFacility");
+
+// BE1c-3: the operator console's trial tools (Platform Admin only):
+// refused registrations, look up, grant one more trial, clear.
+const trialConsole = require("./trial_keys").createConsole({
+  db,
+  HttpsError,
+  FieldValue: admin.firestore.FieldValue,
+  trialSecret,
+});
+exports.manageTrialKeys = onCall(TRIAL_KEY_OPTIONS, (request) =>
+  trialConsole.manageTrialKeys(request)
+);
 exports.createInviteCode = membershipCallable("createInviteCode");
 exports.reassignAssistant = membershipCallable("reassignAssistant");
 exports.removeAssistantFromFacility = membershipCallable("removeAssistantFromFacility");

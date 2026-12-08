@@ -46,6 +46,8 @@ function setup(sequence) {
     HttpsError,
     randomInt,
     now: () => NOW,
+    // BE1c-3: registerOwner hashes the email and phone with it.
+    trialSecret: () => "test-secret",
   });
   return { db, fns, auth };
 }
@@ -266,7 +268,8 @@ describe("registerOwner", () => {
     const { db, fns } = setup();
     await fns.registerOwner(validOwner({ avatarUrl: "https://firebasestorage.example/a.jpg" }), as("o1"));
     assert.equal(db.read("users", "o1").avatarUrl, "https://firebasestorage.example/a.jpg");
-    await fns.registerOwner(validOwner({ avatarUrl: "javascript:alert(1)" }), as("o2"));
+    // A second owner: their own phone (BE1c-3: one trial per phone number).
+    await fns.registerOwner(validOwner({ avatarUrl: "javascript:alert(1)", phone: "0755 111 999" }), as("o2"));
     assert.equal(db.read("users", "o2").avatarUrl, "");
   });
 });

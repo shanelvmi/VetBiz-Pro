@@ -1,6 +1,7 @@
 "use strict";
 
 const { createHash } = require("crypto");
+const trialKeys = require("./trial_keys");
 
 /**
  * MEMBERSHIP - everything that decides WHO belongs to WHICH facility, and in
@@ -192,7 +193,9 @@ function pendingAssistantNotification(assistantUid, assistantName, facilityName,
 
 // ---------------------------------------------------------------------------
 
-function create({ db, auth, FieldValue, Timestamp, HttpsError, randomInt, now = () => new Date() }) {
+// trialSecret (BE1c-3): returns the TRIAL_KEY_SECRET value, read only when a
+// registration needs it (index.js binds the secret to registerOwner).
+function create({ db, auth, FieldValue, Timestamp, HttpsError, randomInt, now = () => new Date(), trialSecret = () => "" }) {
   // Firebase Auth (admin.auth()): C2 needs it, so it is required rather than
   // quietly skipped when missing.
   if (!auth) throw new Error("membership.create needs auth");
@@ -462,45 +465,121 @@ function create({ db, auth, FieldValue, Timestamp, HttpsError, randomInt, now = 
         typeDetail: cleanTypeDetail(type, f && f.typeDetail, invalid),
       };
     });
-    const trialEnds = Timestamp.fromDate(trialExpiry(now(), config.trialDays));
+    const freshTrialEnds = Timestamp.fromDate(trialExpiry(now(), config.trialDays));
 
-    return db.runTransaction(async (tx) => {
-      const userRef = db.collection("users").doc(uid);
-      const existing = await tx.get(userRef);
-      // A profile is created once. Without this, calling again would create
-      // more facilities each time.
-      if (existing.exists) throw new HttpsError("already-exists", "This account already has a profile.");
+    // BE1c-3: one trial per email and per phone number. Without the key the
+    // hashes can't be made, and a plain hash would be reversible: refuse
+    // rather than register with no limit.
+    const secret = trialSecret();
+    if (!secret) {
+      console.error("registerOwner: TRIAL_KEY_SECRET is not set");
+      throw new HttpsError("internal", "Registration is not available right now.");
+    }
+    const keys = trialKeys.trialKeysOf(secret, { email, phone });
+    const tag = trialKeys.ipTag(secret, context.ipHash);
 
-      const entries = [];
-      for (const f of parsed) {
-        const ref = db.collection("facilities").doc();
-        const code = randomCode(FACILITY_ALPHABET, FACILITY_CODE_LENGTH);
-        tx.set(ref, {
-          name: f.name,
-          type: f.type,
-          ...(f.typeDetail ? { typeDetail: f.typeDetail } : {}),
-          code,
-          createdBy: uid,
-          createdAt: FieldValue.serverTimestamp(),
-          trialExpiresAt: trialEnds,
+    let matched = [];
+    let result;
+    try {
+      result = await db.runTransaction(async (tx) => {
+        matched = [];
+        const userRef = db.collection("users").doc(uid);
+        const keyRefs = keys.map((k) => db.collection(trialKeys.TRIAL_KEYS).doc(k.id));
+        const ownerTrialRef = db.collection(trialKeys.OWNER_TRIALS).doc(uid);
+        const existing = await tx.get(userRef);
+        const keySnaps = [];
+        for (const ref of keyRefs) keySnaps.push(await tx.get(ref));
+        const ownerTrial = await tx.get(ownerTrialRef);
+        // A profile is created once. Without this, calling again would create
+        // more facilities each time.
+        if (existing.exists) throw new HttpsError("already-exists", "This account already has a profile.");
+
+        // A key held by ANOTHER account, with no exception granted, means
+        // this email or phone has had its trial. The same account (a profile
+        // removed while the sign-in stayed) keeps its own. Nothing is written
+        // before this, and the keys are written below in the same commit as
+        // the facilities: a registration that fails never uses them up.
+        const consumed = [];
+        keySnaps.forEach((snap, i) => {
+          const held = snap.exists ? snap.data() : null;
+          if (!held || held.uid === uid) return;
+          if (held.exception === true) consumed.push(i);
+          else matched.push(keys[i].kind);
         });
-        entries.push(facilityEntry(ref.id, f));
-      }
+        if (matched.length > 0) return null;
 
-      tx.set(userRef, {
-        uid,
-        fullName,
-        email,
-        phone,
-        role: "admin",
-        status: "active",
-        facilities: entries,
-        facilityIds: entries.map((e) => e.facilityId),
-        avatarUrl,
-        createdAt: FieldValue.serverTimestamp(),
+        // The person's one trial end: kept if this uid has had one already.
+        const held = ownerTrial.exists ? ownerTrial.data() : null;
+        const trialEnds = held && held.trialEndsAt ? held.trialEndsAt : freshTrialEnds;
+
+        const entries = [];
+        for (const f of parsed) {
+          const ref = db.collection("facilities").doc();
+          const code = randomCode(FACILITY_ALPHABET, FACILITY_CODE_LENGTH);
+          tx.set(ref, {
+            name: f.name,
+            type: f.type,
+            ...(f.typeDetail ? { typeDetail: f.typeDetail } : {}),
+            code,
+            createdBy: uid,
+            createdAt: FieldValue.serverTimestamp(),
+            trialExpiresAt: trialEnds,
+          });
+          entries.push(facilityEntry(ref.id, f));
+        }
+
+        tx.set(userRef, {
+          uid,
+          fullName,
+          email,
+          phone,
+          role: "admin",
+          status: "active",
+          facilities: entries,
+          facilityIds: entries.map((e) => e.facilityId),
+          avatarUrl,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        keys.forEach((k, i) => {
+          if (keySnaps[i].exists && !consumed.includes(i)) return; // already this uid's
+          tx.set(keyRefs[i], {
+            kind: k.kind,
+            uid,
+            at: FieldValue.serverTimestamp(),
+            exception: false,
+            ...(consumed.includes(i) ? { exceptionUsedAt: FieldValue.serverTimestamp() } : {}),
+          }, { merge: true });
+        });
+        if (!held) tx.set(ownerTrialRef, { trialEndsAt: trialEnds, at: FieldValue.serverTimestamp() });
+        return { facilities: entries };
       });
-      return { facilities: entries };
-    });
+    } catch (e) {
+      logRegistration(e && e.code === "already-exists" ? "alreadyRegistered" : "failed", tag);
+      throw e;
+    }
+
+    if (result === null) {
+      logRegistration("trialUsed", tag, matched);
+      // Which kind matched, never the value: for the console's list.
+      try {
+        await db.collection(trialKeys.TRIAL_ATTEMPTS).add({
+          at: FieldValue.serverTimestamp(),
+          email: matched.includes("email"),
+          phone: matched.includes("phone"),
+        });
+      } catch (e) {
+        console.warn(`Could not record a refused trial: ${e && e.message}`);
+      }
+      throw new HttpsError("failed-precondition", trialKeys.TRIAL_USED_MESSAGE, { reason: trialKeys.TRIAL_USED_REASON });
+    }
+    logRegistration("created", tag);
+    return result;
+  }
+
+  // BE1c-3 (monitoring): one structured line per registration, with a keyed
+  // tag of the network (never the IP, nor its plain hash). No read or write.
+  function logRegistration(outcome, tag, matched) {
+    console.log(JSON.stringify({ message: "registerOwner", outcome, ipTag: tag, ...(matched ? { matched } : {}) }));
   }
 
   // ======================================================================
@@ -644,11 +723,13 @@ function create({ db, auth, FieldValue, Timestamp, HttpsError, randomInt, now = 
     const type = cleanFacilityType(data && data.type);
     const typeDetail = cleanTypeDetail(type, data && data.typeDetail, invalid);
     const config = await loadConfig();
-    const trialEnds = Timestamp.fromDate(trialExpiry(now(), config.trialDays));
+    const freshTrialEnds = Timestamp.fromDate(trialExpiry(now(), config.trialDays));
 
     return db.runTransaction(async (tx) => {
       const userRef = db.collection("users").doc(uid);
+      const ownerTrialRef = db.collection(trialKeys.OWNER_TRIALS).doc(uid);
       const snap = await tx.get(userRef);
+      const ownerTrial = await tx.get(ownerTrialRef);
       const user = snap.exists ? snap.data() : null;
       if (!isActiveAdmin(user)) throw new HttpsError("permission-denied", "Only an admin can add a facility.");
       if (idsOf(user).length >= config.maxFacilities) {
@@ -657,6 +738,17 @@ function create({ db, auth, FieldValue, Timestamp, HttpsError, randomInt, now = 
           `You've reached the facility limit for your account (${config.maxFacilities}).`
         );
       }
+
+      // BE1c-3: one trial per person. A facility added later gets the
+      // owner's own trial end (ownerTrials, server-only): the rest of it while
+      // it runs, an end already past once it has (the facility then starts
+      // in grace or read-only, as any ended trial, and needs a subscription).
+      // Deleting a facility and adding another no longer restarts it. An
+      // owner from before BE1c-3 has no ownerTrials yet: their first added
+      // facility starts it (no backfill: no real customers then).
+      const held = ownerTrial.exists ? ownerTrial.data() : null;
+      const trialEnds = held && held.trialEndsAt ? held.trialEndsAt : freshTrialEnds;
+      if (!held) tx.set(ownerTrialRef, { trialEndsAt: trialEnds, at: FieldValue.serverTimestamp() });
 
       const ref = db.collection("facilities").doc();
       const code = randomCode(FACILITY_ALPHABET, FACILITY_CODE_LENGTH);

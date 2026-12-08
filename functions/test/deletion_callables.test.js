@@ -119,3 +119,34 @@ describe("BE1b-3: through index.js", () => {
     assert.deepEqual(index.db.all(fpath("dailySummaries")).sort(), ["2026-12-01", "breakdown_2026-12-01"]);
   });
 });
+
+// BE1c-3: the trial keys and the owner's trial end outlive a facility (owner
+// decision): deleting a facility, or wiping it, never gives a second trial.
+describe("BE1c-3: deletion keeps the trial limit", () => {
+  const KEY = "e".repeat(64);
+  const END = ts("2026-10-19T20:59:59.000Z");
+  function seedTrial() {
+    index.reset();
+    seedFacility(index.db, { sales: 1 });
+    index.db.docs.delete("users/helper");
+    index.db.seed("trialKeys", KEY, { kind: "email", uid: "owner", exception: false });
+    index.db.seed("ownerTrials", "owner", { trialEndsAt: END });
+  }
+
+  for (const [name, uid] of [["deleteOwnFacility", "owner"], ["deleteFacility", "pa"], ["wipeFacilityData", "owner"]]) {
+    test(`${name} leaves trialKeys and ownerTrials as they were`, async () => {
+      seedTrial();
+      index.db.seed("platform_admins", "pa", {});
+      assert.equal((await call(name, uid)).done, true);
+      assert.deepEqual(index.db.read("trialKeys", KEY), { kind: "email", uid: "owner", exception: false });
+      assert.equal(index.db.read("ownerTrials", "owner").trialEndsAt.toMillis(), END.toMillis());
+    });
+  }
+
+  test("a facility added after deleting one gets the owner's ended trial, not a new one", async () => {
+    seedTrial();
+    await call("deleteOwnFacility", "owner");
+    const entry = await index.exported.addFacility.run({ data: { name: "Again", type: "Agrovet" }, ...as("owner") });
+    assert.equal(index.db.read("facilities", entry.facilityId).trialExpiresAt.toMillis(), END.toMillis());
+  });
+});
