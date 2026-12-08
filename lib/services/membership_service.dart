@@ -192,9 +192,31 @@ class MembershipService {
     await _call('syncFacilityDetails', {'facilityId': facilityId});
   }
 
+  /// BE1c-3, operator console only (a Platform Admin; the server checks): the
+  /// free-trial limit's tools (functions/trial_keys.js). [action] is
+  /// 'attempts' (refused registrations), 'lookup' (an email and/or a phone),
+  /// 'grant' (one more trial for one email or phone) or 'clear' (forget it).
+  Future<Map<String, dynamic>> manageTrialKeys(String action, {String? email, String? phone}) {
+    return _call('manageTrialKeys', {
+      'action': action,
+      if (email != null) 'email': email,
+      if (phone != null) 'phone': phone,
+    });
+  }
+
+  /// BE1c-3: registerOwner's details.reason when the email or the phone
+  /// number has already had its free trial.
+  static const String trialUsedReason = 'trialUsed';
+
   /// A message fit to show a person, for anything these calls can throw.
   static String errorMessage(Object error) {
     if (error is FirebaseFunctionsException) {
+      // BE1c-3: told apart by its reason, not its English text (which is
+      // replaced by the ARB sentence, in the person's language).
+      final details = error.details;
+      if (error.code == 'failed-precondition' && details is Map && details['reason'] == trialUsedReason) {
+        return L10n.current.register_trialUsed;
+      }
       switch (error.code) {
         case 'unavailable':
         case 'deadline-exceeded':

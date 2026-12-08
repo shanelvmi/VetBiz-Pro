@@ -2872,6 +2872,8 @@
   "@register_emailAlreadyRegistered": {"x-review":"draft"},
   "register_emailExists": "Tayari kuna akaunti yenye barua pepe hii. Kama unahamia kituo kingine, barua pepe hii haiwezi kusajiliwa mara ya pili - muombe Msimamizi wa Mfumo akuongeze kwenye kituo kipya badala yake.",
   "@register_emailExists": {"x-review":"draft"},
+  "register_trialUsed": "Barua pepe au namba hii ya simu imeshatumia majaribio bure. Wasiliana na msaada ili kuendelea.",
+  "@register_trialUsed": {"x-review":"draft"},
   "register_validEmailExample": "Weka barua pepe sahihi, kama name@example.com",
   "@register_validEmailExample": {"x-review":"draft"},
   "register_validEmail": "Weka barua pepe sahihi.",

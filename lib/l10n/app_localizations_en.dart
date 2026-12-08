@@ -5067,6 +5067,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'An account with this email already exists. If you\'re switching facilities, this email can\'t register a second time - ask your Platform Admin to add you to the new facility instead.';
 
   @override
+  String get register_trialUsed =>
+      'This email or phone number has already had a free trial. Contact support to continue.';
+
+  @override
   String get register_validEmailExample =>
       'Enter a valid email address, like name@example.com';
 

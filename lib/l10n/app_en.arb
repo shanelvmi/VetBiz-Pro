@@ -2872,6 +2872,8 @@
   "@register_emailAlreadyRegistered": {"description":"Register: email field error."},
   "register_emailExists": "An account with this email already exists. If you're switching facilities, this email can't register a second time - ask your Platform Admin to add you to the new facility instead.",
   "@register_emailExists": {"description":"Register error: the email is already used."},
+  "register_trialUsed": "This email or phone number has already had a free trial. Contact support to continue.",
+  "@register_trialUsed": {"description":"Register error (owner): the server refused a second free trial for the same email or phone number (BE1c-3)."},
   "register_validEmailExample": "Enter a valid email address, like name@example.com",
   "@register_validEmailExample": {"description":"Register: email field error."},
   "register_validEmail": "Enter a valid email address.",

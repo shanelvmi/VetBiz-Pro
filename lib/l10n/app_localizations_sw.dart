@@ -5092,6 +5092,10 @@ class AppLocalizationsSw extends AppLocalizations {
       'Tayari kuna akaunti yenye barua pepe hii. Kama unahamia kituo kingine, barua pepe hii haiwezi kusajiliwa mara ya pili - muombe Msimamizi wa Mfumo akuongeze kwenye kituo kipya badala yake.';
 
   @override
+  String get register_trialUsed =>
+      'Barua pepe au namba hii ya simu imeshatumia majaribio bure. Wasiliana na msaada ili kuendelea.';
+
+  @override
   String get register_validEmailExample =>
       'Weka barua pepe sahihi, kama name@example.com';
 

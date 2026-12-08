@@ -1435,6 +1435,7 @@
   "register_verifyEmailAlsoSent": ["Pia tumetuma kiungo cha uthibitisho kwenye barua pepe yako. Angalia folda ya Spam kama hakitaonekana.","Register: second line after an assistant account is created.","draft"],
   "register_emailAlreadyRegistered": ["Barua pepe hii imeshasajiliwa","Register: email field error.","draft"],
   "register_emailExists": ["Tayari kuna akaunti yenye barua pepe hii. Kama unahamia kituo kingine, barua pepe hii haiwezi kusajiliwa mara ya pili - muombe Msimamizi wa Mfumo akuongeze kwenye kituo kipya badala yake.","Register error: the email is already used.","draft"],
+  "register_trialUsed": ["Barua pepe au namba hii ya simu imeshatumia majaribio bure. Wasiliana na msaada ili kuendelea.","Register error (owner): the server refused a second free trial for the same email or phone number (BE1c-3).","draft"],
   "register_validEmailExample": ["Weka barua pepe sahihi, kama name@example.com","Register: email field error.","draft"],
   "register_validEmail": ["Weka barua pepe sahihi.","Register error: the email was refused.","draft"],
   "register_strongerPasswordField": ["Chagua nenosiri imara zaidi","Register: password field error.","draft"],

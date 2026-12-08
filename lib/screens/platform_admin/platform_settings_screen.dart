@@ -8,6 +8,7 @@ import '../../widgets/hover_elevate_card.dart';
 import '../../utils/facility_limit_helper.dart';
 import '../../utils/thousands_input_formatter.dart';
 import 'promotions_screen.dart';
+import 'trial_limit_card.dart';
 import '../../data/collections.dart';
 import '../../config/money.dart';
 import '../../config/app_defaults.dart';
@@ -69,6 +70,9 @@ class PlatformSettingsScreen extends StatelessWidget {
               const _PricingSettingsCard(),
               const SizedBox(height: AppSpacing.s16),
               const _TrialSettingsCard(),
+              const SizedBox(height: AppSpacing.s16),
+              // BE1c-3: one free trial per email and per phone number.
+              const TrialLimitCard(),
               const SizedBox(height: AppSpacing.s16),
               const _FacilityLimitSettingsCard(),
               const SizedBox(height: AppSpacing.s16),

@@ -8736,6 +8736,12 @@ abstract class AppLocalizations {
   /// **'An account with this email already exists. If you\'re switching facilities, this email can\'t register a second time - ask your Platform Admin to add you to the new facility instead.'**
   String get register_emailExists;
 
+  /// Register error (owner): the server refused a second free trial for the same email or phone number (BE1c-3).
+  ///
+  /// In en, this message translates to:
+  /// **'This email or phone number has already had a free trial. Contact support to continue.'**
+  String get register_trialUsed;
+
   /// Register: email field error.
   ///
   /// In en, this message translates to:
