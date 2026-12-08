@@ -36,6 +36,8 @@ rows the app keeps.
 | Platform Admin: Platform admins | stream of all admins | list | ok (tiny) |
 | Platform Admin: Announcements | stream ordered by time | list | ok (tiny) |
 | Platform Admin: Overview | **get of every facility** + collection-group queries | figures | unbounded read (scalability risk) at platform scale |
+| Insights | **BE1c-2b:** the day summaries and their breakdowns from 30 days back (four range reads, a document a day); a day they can't answer is read raw, that day only | charts | **fixed (BE1c-2b)**: 92 reads for 50 or 5,000 sales (the charts read every sale and service of 30 days before) |
+| Home: Product movement, Visit activity | every sale / service of 7 or 30 days (`InsightsDataLoader`, kept for the session) | carousel pages | open: **BE1c-2c** (the breakdowns already hold quantity by name) |
 
 ## Worst cases (5,000 / 50,000 records)
 
@@ -232,3 +234,71 @@ Still growing, accepted: the Facilities list reads one document per facility
 (and its team), so 300 facilities is 300 reads; the Inventory tab, on open,
 reads the facility's products (category breakdown); expired products cost
 one read per 1,000 expired. No new index: every new query is on one field.
+
+## BE1c-2b (2026-12-08): Insights from the summaries, the counter check, the read counter
+
+### Step 0: what Insights read
+
+No period picker: the windows are fixed. With 100,000 sales, 20,000 services and 30,000
+transactions a year (about 274 sales, 55 services and 82 transactions a day):
+
+| Panel | Read before | Cost before | Source now | Cost now |
+|---|---|---|---|---|
+| Business Pulse | 5 x `getDashboardTotals` (4 summary range queries each) + yesterday's `dailySnapshots` | up to 93 | unchanged | up to 93 |
+| Sales, last 14 days | raw `sales`, `timestamp >= day-29`, no end, no limit (shared with the next) | (in the next) | `dailySummaries.totalAmount` | (in the next) |
+| Top 5 products, last 30 days | the same raw sales, items grouped by name | about 8,220 | `dailySummaries` + `breakdown_{day}` | 60 |
+| Services by type, last 30 days | raw `services`, `serviceDate >= day-29`, no end | about 1,644 | `dailyServiceSummaries` + `breakdown_{day}` | 60 |
+| **A cold open** | | **about 9,950** | | **up to 213** |
+
+Transactions are read only through the Pulse's daily summaries. The day summaries alone could give
+the trend; nothing held revenue by product or by service type, so the breakdowns were added
+(functions/breakdowns.js, beside each day summary, not inside it: the dashboard listens to the day
+summaries and would be sent the breakdown on every sale).
+
+### How the figures stay the raw reading's
+
+- Each breakdown is written in the same transaction, under the same marker, as its day summary:
+  counted once, an edit or delete subtracted exactly once, archive and wipe skips unchanged.
+- The app compares each day's breakdown count with the day summary's. When they differ (a day
+  summarised before the breakdowns existed, or a sale between the two reads) or the day is capped
+  (more than 1,000 names, or a name over 300 bytes), it reads that day raw. So no figure depends on
+  the summaries being complete. `rebuildInsightsDays` (console: Rebuild Insights) makes old days
+  cheap; it is never needed for correctness.
+- The window stays open-ended (a record dated ahead counts, as it did).
+- **One order changed:** products of exactly equal revenue. Before they stood in the order their
+  first sale was read (for up to 32 names; Dart's sort is not stable above that, so in any real
+  facility the order was arbitrary); now by name. No number changed.
+- Proved on one seed for both sides (test/fixtures/insights_cases.json): the functions test pins the
+  documents the triggers write, through edits, a move, a repeat, a delete and restore; the app test
+  seeds them and compares the new charts with the old code's (be1c2b_insights_test).
+
+### Measured (the fake Firestore, the whole screen, Business Pulse included)
+
+| Open | Before (charts' raw reads) | After (whole screen) |
+|---|---|---|
+| Insights, 50 sales and 10 services over 30 days | 60 (+ the Pulse and providers, about 20) | 92 |
+| Insights, 5,000 sales and 1,000 services | 6,000 (+ about 20) | 92 |
+
+A very small facility pays a dozen reads more (a document a day instead of its few records); the
+cost no longer grows with sales. A day read raw adds that day's records.
+
+### The counter check (BACKEND_AUDIT open item "Counter drift")
+
+`recordDailySnapshots` already pages every product and counts the clients; it now compares
+`productStats` and `clientStats` with those figures for three point reads a facility. A mismatch is
+one structured log line and an entry in `_jobs/recordDailySnapshots.counterCheck`; never repaired.
+The console's "Last counter check" asks `getCounterCheck` (the job document has no rule).
+
+### Read counter: not built
+
+The owner asked for a way to see what a screen costs. Not done in the app: `FirebaseFirestore.instance`
+is called directly in 149 places in 80 files, and cloud_firestore has no hook that sees reads, so a
+per-screen counter means routing every one of them through a wrapper: a large change across the app
+for a debug view, with the risk of a screen bypassing it and showing a wrong figure. What exists
+instead: every screen's cost is measured exactly in the tests (`test/helpers/counting_firestore.dart`,
+as above), and a live cost can be seen in Cloud Monitoring (docs/BE1C2B_DEPLOY.md, "Reads a screen
+costs").
+
+Still raw, next: Home's Product movement (top sellers by quantity, slow movers) and Visit activity
+read every sale and service of 7 or 30 days through `InsightsDataLoader` (**BE1c-2c**: the breakdowns
+already hold quantity by name; slow movers also need the product ids sold).

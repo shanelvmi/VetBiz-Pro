@@ -321,5 +321,16 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "dailySummaries",
+      "fieldPath": "products",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "dailyServiceSummaries",
+      "fieldPath": "serviceTypes",
+      "indexes": []
+    }
+  ]
 }
