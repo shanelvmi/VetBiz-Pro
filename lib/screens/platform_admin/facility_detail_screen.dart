@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import '../../services/facility_deletion_service.dart';
+import '../../services/membership_service.dart' show kMembershipFunctionsRegion;
 import '../../widgets/deletion_progress_dialog.dart';
 
 import '../../utils/subscription_status_utils.dart';
@@ -183,6 +184,28 @@ class _FacilityDetailScreenState extends State<FacilityDetailScreen> {
   }
 
   bool _isDeleting = false;
+  bool _isRebuilding = false;
+
+  /// BE1c-2a: counts this facility's products and clients again on the
+  /// server (rebuildFacilityCounters, Platform Admin only) - the counters
+  /// the Facilities screen, the Dashboard and the Clients cards read. A
+  /// repair for a counter that looks wrong; counting is otherwise automatic.
+  Future<void> _rebuildCounters() async {
+    setState(() => _isRebuilding = true);
+    try {
+      final result = await FirebaseFunctions.instanceFor(region: kMembershipFunctionsRegion)
+          .httpsCallable('rebuildFacilityCounters')
+          .call({'facilityId': widget.facilityId});
+      final data = Map<String, dynamic>.from(result.data as Map);
+      final products = Map<String, dynamic>.from(data['products'] as Map);
+      final clients = Map<String, dynamic>.from(data['clients'] as Map);
+      AppFeedback.success('Counters rebuilt: ${products['total']} products, ${clients['total']} clients');
+    } catch (e, st) {
+      AppFeedback.error("Couldn't rebuild the counters", error: e, stackTrace: st);
+    } finally {
+      if (mounted) setState(() => _isRebuilding = false);
+    }
+  }
 
   /// Permanently deletes this facility - every business record, and the
   /// facility itself, plus removing it from every user (admin or
@@ -400,6 +423,20 @@ class _FacilityDetailScreenState extends State<FacilityDetailScreen> {
                         }).toList(),
                       );
                     },
+                  ),
+                  const SizedBox(height: AppSpacing.s24),
+                  const Text('Counters', style: TextStyle(fontWeight: AppFontWeight.bold, fontSize: AppFontSize.f15)),
+                  const SizedBox(height: AppSpacing.s8),
+                  Text(
+                    'The product and client counts the facility\'s screens read. Kept automatically; rebuild them only if they look wrong.',
+                    style: TextStyle(color: context.colors.textMuted, fontSize: AppFontSize.f12_5),
+                  ),
+                  const SizedBox(height: AppSpacing.s12),
+                  OutlinedButton.icon(
+                    key: const ValueKey('platform-rebuildCounters'),
+                    onPressed: _isRebuilding ? null : _rebuildCounters,
+                    icon: const Icon(Icons.calculate_outlined),
+                    label: Text(_isRebuilding ? 'Rebuilding...' : 'Rebuild counters'),
                   ),
                   const SizedBox(height: AppSpacing.s32),
                   Divider(color: context.colors.dangerAccent),

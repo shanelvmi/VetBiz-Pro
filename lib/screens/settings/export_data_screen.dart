@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../config/app_limits.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:intl/intl.dart';
 import 'package:excel/excel.dart' as xl;
@@ -595,14 +596,18 @@ class _ExportDataScreenState extends State<ExportDataScreen> {
   }
 
   Future<List<_ExportSection>> _buildClientsData(String facilityId) async {
-    final snapshot = await _db
-        .collection(Collections.facilities)
-        .doc(facilityId)
-        .collection(Collections.clients)
-        .orderBy('name')
-        .get();
+    // BE1c-2a: an export is the one place every client is read (asked for,
+    // by a tap). In pages of AppLimits.ledgerQueryCap, A to Z as before, so no
+    // single answer is the whole collection; the rows are the same.
+    final query = _db.collection(Collections.facilities).doc(facilityId).collection(Collections.clients).orderBy('name');
+    final docs = <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+    for (;;) {
+      final page = await (docs.isEmpty ? query : query.startAfterDocument(docs.last)).limit(AppLimits.ledgerQueryCap).get();
+      docs.addAll(page.docs);
+      if (page.docs.length < AppLimits.ledgerQueryCap) break;
+    }
 
-    final rows = snapshot.docs.map((doc) {
+    final rows = docs.map((doc) {
       final data = doc.data();
       return [
         data['name'] ?? '',
