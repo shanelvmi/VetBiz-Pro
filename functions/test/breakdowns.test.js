@@ -22,8 +22,6 @@ const path = require("node:path");
 const { loadIndexWithFakes } = require("./fake_admin");
 const { FakeTimestamp } = require("./fake_firestore");
 const b = require("../breakdowns");
-// Committed before the rebuild callable: skipped until it lands.
-const pending = (ready) => (ready ? false : "pendingBE1c2b");
 
 class FakeAuth {}
 const index = loadIndexWithFakes(FakeAuth);
@@ -196,7 +194,7 @@ describe("BE1c-2b: archive, wipe, caps", () => {
   });
 });
 
-describe("BE1c-2b: rebuildInsightsDays", { skip: pending(exported.rebuildInsightsDays) }, () => {
+describe("BE1c-2b: rebuildInsightsDays", () => {
   const call = (uid, data) => exported.rebuildInsightsDays.run({ data, ...(uid ? { auth: { uid, token: {} } } : {}) });
   const refused = (code) => (e) => e.code === code;
 

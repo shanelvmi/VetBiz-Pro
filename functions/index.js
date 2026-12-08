@@ -699,6 +699,60 @@ exports.rebuildFacilityCounters = onCall(CALLABLE_OPTIONS, async (request) => {
   return result;
 });
 
+// BE1c-2b: the owner's rebuild of the Insights breakdowns (breakdowns.js) of
+// one facility, days `from` to `to` ("YYYY-MM-DD", East Africa days), at most
+// REBUILD_MAX_DAYS a call: a longer stretch is done in pieces. Each day and
+// kind is counted from its records (live and archived, as the day summary
+// counts them) in its own transaction and stamped rebuiltAt, so the events
+// before it are skipped. Platform Admin only. Not needed for correctness
+// (the app reads a day raw while its breakdown disagrees with its summary);
+// it makes such a day cheap again.
+const REBUILD_MAX_DAYS = 31;
+
+exports.rebuildInsightsDays = onCall(CALLABLE_OPTIONS, async (request) => {
+  const caller = signedIn(request);
+  const facilityId = facilityIdOf(request);
+  const platformAdminDoc = await db.collection("platform_admins").doc(caller.uid).get();
+  if (!platformAdminDoc.exists) {
+    throw new HttpsError("permission-denied", "Only a Platform Admin can rebuild the Insights days.");
+  }
+  const { from, to } = request.data || {};
+  const days = breakdowns.dayRange(from, to, REBUILD_MAX_DAYS);
+  if (!days) {
+    throw new HttpsError("invalid-argument", `from and to must be days (YYYY-MM-DD), from first, at most ${REBUILD_MAX_DAYS} days.`);
+  }
+  const facilityRef = db.collection("facilities").doc(facilityId);
+  const facility = await facilityRef.get();
+  if (!facility.exists) throw new HttpsError("not-found", "This facility no longer exists.");
+  if (facility.data().deletionState) {
+    throw new HttpsError("failed-precondition", "This facility is being wiped or deleted.");
+  }
+  const Timestamp = admin.firestore.Timestamp;
+  const result = [];
+  for (const day of days) {
+    const [start, end] = breakdowns.dayBoundsEAT(day).map((ms) => Timestamp.fromDate(new Date(ms)));
+    const row = { day };
+    for (const [kind, spec] of Object.entries(breakdowns.KINDS)) {
+      row[kind] = await db.runTransaction(async (tx) => {
+        const records = [];
+        for (const name of [spec.live, spec.archive]) {
+          const snap = await tx.get(facilityRef.collection(name).where(spec.dateField, ">=", start).where(spec.dateField, "<", end));
+          snap.docs.forEach((d) => records.push(d.data()));
+        }
+        const doc = breakdowns.wholeDay(kind, records, day, facilityId);
+        tx.set(facilityRef.collection(spec.summaries).doc(breakdowns.docId(day)), {
+          ...doc,
+          rebuiltAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        return { count: doc[spec.count], capped: doc.capped };
+      });
+    }
+    result.push(row);
+  }
+  console.log(`rebuildInsightsDays: facility ${facilityId}, ${from} to ${to}, by ${caller.uid}`);
+  return { days: result };
+});
+
 // ---------------------------------------------------------------------------
 // Archiving for Services: same pattern as archiveOldSales - keeps the live
 // `services` subcollection small as it grows (especially with multiple
