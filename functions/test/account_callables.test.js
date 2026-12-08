@@ -118,7 +118,7 @@ describe("BE1b-4: platformRemoveUser", () => {
 
   // BE1c-3 (finding 14): with no profile, the target was deleted from Auth
   // before anyone asked whether it was a Platform Admin.
-  test.skip("no profile, but a Platform Admin: refused, the account untouched", async () => {
+  test("no profile, but a Platform Admin: refused, the account untouched", async () => {
     seed();
     db().seed("platform_admins", "ghost", { email: "ghost@example.com" });
     auth().accounts.add("ghost");
@@ -131,7 +131,7 @@ describe("BE1b-4: platformRemoveUser", () => {
     assert.ok(db().read("platform_admins", "ghost"));
   });
 
-  test.skip("a Platform Admin with a profile: the same refusal, before the status is looked at", async () => {
+  test("a Platform Admin with a profile: the same refusal, before the status is looked at", async () => {
     seed({ targetIsPlatformAdmin: true, targetStatus: "active" });
     await assert.rejects(
       call("platformRemoveUser", "admin", { userId: "target" }),
@@ -140,7 +140,7 @@ describe("BE1b-4: platformRemoveUser", () => {
   });
 
   // BE1c-3 (finding 18): the raw error text went back to the app.
-  test.skip("the profile can't be deleted: logged, a fixed internal message, the Auth account kept", async () => {
+  test("the profile can't be deleted: logged, a fixed internal message, the Auth account kept", async () => {
     seed();
     db().failWrites = (path) => path === "users/target";
     const logged = [];

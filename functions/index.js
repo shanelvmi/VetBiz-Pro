@@ -1345,19 +1345,9 @@ exports.platformRemoveUser = onCall(CALLABLE_OPTIONS, async (request) => {
 
   const targetDoc = await db.collection("users").doc(targetUid).get();
 
-  if (!targetDoc.exists) {
-    // Firestore doc already gone - still attempt the Auth cleanup in
-    // case that's the part left dangling (an account whose profile was
-    // removed by an older path). Safe here: only a Platform Admin gets
-    // this far.
-    try {
-      await admin.auth().deleteUser(targetUid);
-    } catch (error) {
-      // Already gone from Auth too, or never existed.
-    }
-    return { success: true };
-  }
-
+  // BE1c-3 (finding 14): asked BEFORE any deleteUser. It used to come after
+  // the no-profile branch, so a Platform Admin whose profile was missing had
+  // their sign-in account deleted here.
   const targetIsPlatformAdmin = await db
     .collection("platform_admins")
     .doc(targetUid)
@@ -1367,6 +1357,19 @@ exports.platformRemoveUser = onCall(CALLABLE_OPTIONS, async (request) => {
       "failed-precondition",
       "A Platform Admin's own account can't be removed this way."
     );
+  }
+
+  if (!targetDoc.exists) {
+    // Firestore doc already gone - still attempt the Auth cleanup in
+    // case that's the part left dangling (an account whose profile was
+    // removed by an older path). Safe here: only a Platform Admin gets
+    // this far, and the target is not one.
+    try {
+      await admin.auth().deleteUser(targetUid);
+    } catch (error) {
+      // Already gone from Auth too, or never existed.
+    }
+    return { success: true };
   }
 
   const targetData = targetDoc.data();
@@ -1385,10 +1388,9 @@ exports.platformRemoveUser = onCall(CALLABLE_OPTIONS, async (request) => {
       `platformRemoveUser: failed to delete Firestore doc for ${targetUid}:`,
       error
     );
-    throw new HttpsError(
-      "internal",
-      `Could not remove this user's profile: ${error.message || error}`
-    );
+    // BE1c-3 (finding 18): the real error stays in the log above; the app
+    // is told only that it failed, and shows its own sentence for internal.
+    throw new HttpsError("internal", "Could not remove this user.");
   }
 
   try {
