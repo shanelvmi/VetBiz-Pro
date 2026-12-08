@@ -46,7 +46,17 @@ List<ServiceSlice> serviceBreakdownOf(List<Map<String, dynamic>> services, {Date
     counts[key] = (counts[key] ?? 0) + 1;
     revenue[key] = (revenue[key] ?? 0) + ((data['totalAmount'] as num?)?.toDouble() ?? 0);
   }
-  final sorted = [for (final k in counts.keys) ServiceSlice(k, counts[k]!, revenue[k]!)]
+  return serviceSlicesOf(counts, revenue, top: top);
+}
+
+/// BE1c-2b: the same groups from counts and revenue already summed by name
+/// (Insights' summaries, InsightsSummaryLoader): the order and the tail
+/// exactly as serviceBreakdownOf's. A name with no service is left out.
+List<ServiceSlice> serviceSlicesOf(Map<String, int> counts, Map<String, double> revenue, {int top = 5}) {
+  final sorted = [
+    for (final k in counts.keys)
+      if (counts[k] != 0) ServiceSlice(k, counts[k]!, revenue[k] ?? 0),
+  ]
     ..sort((a, b) => a.revenue != b.revenue
         ? b.revenue.compareTo(a.revenue)
         : a.count != b.count
