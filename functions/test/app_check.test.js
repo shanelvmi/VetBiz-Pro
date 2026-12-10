@@ -18,6 +18,8 @@ process.env.FIREBASE_DEBUG_FEATURES = JSON.stringify({ skipTokenVerification: tr
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock } = require("./test_clock");
+installTestClock();
 const fs = require("node:fs");
 const path = require("node:path");
 const { loadIndexWithFakes } = require("./fake_admin");

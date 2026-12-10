@@ -14,6 +14,8 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock, HOUR } = require("./test_clock");
+const testClock = installTestClock();
 const fs = require("node:fs");
 const path = require("node:path");
 const { loadIndexWithFakes } = require("./fake_admin");
@@ -38,7 +40,9 @@ const counts = (id) => {
 };
 const snap = (data) => ({ exists: data != null, data: () => (data == null ? undefined : JSON.parse(JSON.stringify(data))) });
 
-let clock = Date.parse("2026-12-08T08:00:00.000Z");
+// BE1c-3b: an hour before the shared clock (inside the 6-hour event window),
+// not a fixed date: with a fixed date the suite failed from 2026-12-09 on.
+let clock = testClock.now() - HOUR;
 // Each write happens a millisecond after the last; its event carries that time.
 function tick() {
   clock += 1;

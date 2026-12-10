@@ -7,6 +7,8 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock } = require("./test_clock");
+installTestClock();
 const { FakeDb, FakeTimestamp, FieldValue, HttpsError } = require("./fake_firestore");
 const { F, fpath, count, seedFacility, fakeBucket, FILES, engine, OWNER, untilDone, deletion: load } = require("./deletion_fixture");
 

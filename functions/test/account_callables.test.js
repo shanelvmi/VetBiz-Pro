@@ -12,6 +12,8 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock } = require("./test_clock");
+installTestClock();
 const { loadIndexWithFakes } = require("./fake_admin");
 
 // Records what was asked of Auth. A missing account's delete fails, as the

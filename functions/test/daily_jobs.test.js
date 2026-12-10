@@ -9,6 +9,8 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock } = require("./test_clock");
+installTestClock();
 const { loadIndexWithFakes } = require("./fake_admin");
 const { FakeTimestamp } = require("./fake_firestore");
 

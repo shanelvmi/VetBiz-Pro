@@ -7,6 +7,8 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert");
+const { installTestClock } = require("./test_clock");
+installTestClock();
 const os = require("node:os");
 const path = require("node:path");
 const { FakeDb, FakeTimestamp } = require("./fake_firestore");

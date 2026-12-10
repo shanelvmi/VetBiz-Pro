@@ -10,6 +10,8 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock } = require("./test_clock");
+installTestClock();
 const fs = require("node:fs");
 const path = require("node:path");
 const { FakeDb, FakeTimestamp, FieldValue, HttpsError } = require("./fake_firestore");

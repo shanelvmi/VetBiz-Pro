@@ -5,6 +5,8 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock, commitsTake, HOUR } = require("./test_clock");
+const testClock = installTestClock();
 const { FakeTimestamp } = require("./fake_firestore");
 const { loadIndexWithFakes } = require("./fake_admin");
 const { F, fpath, count, seedFacility } = require("./deletion_fixture");
@@ -32,7 +34,8 @@ describe("BE1b-3: through index.js", () => {
   test("wipeFacilityData: done in one call for a small facility; a late delete from inside it is not counted", async () => {
     index.reset();
     seedFacility(index.db, { sales: 3 });
-    const r = await call("wipeFacilityData", "owner");
+    // Each batch takes a second, as a real wipe takes time: "during" it exists.
+    const r = await commitsTake(index.db, 1000, () => call("wipeFacilityData", "owner"));
     assert.equal(r.done, true);
     assert.deepEqual(r.failures, []);
     assert.equal(r.removed.sales, 3);
@@ -74,7 +77,10 @@ describe("BE1b-3: through index.js", () => {
 
   test("the summary triggers skip a delete while the facility is flagged, or from inside its last wipe", async () => {
     index.reset();
-    const at = (ms) => new Date(Date.parse("2026-12-07T10:00:00Z") + ms).toISOString();
+    // BE1c-3b: an hour ago by the shared clock. (A fixed 2026-12-07 was soon
+    // older than the 6-hour event window, so these events were dropped for
+    // their age and the test passed without reaching the wipe check.)
+    const at = (ms) => testClock.iso(ms - HOUR);
     // Flagged (a wipe or a delete running): skipped, no marker.
     for (const kind of ["wipe", "delete"]) {
       index.db.seed("facilities", F, { name: "Ukuli", deletionState: { kind } });

@@ -17,6 +17,7 @@
 
 const { test, describe } = require("node:test");
 const assert = require("node:assert/strict");
+const { installTestClock, commitsTake } = require("./test_clock");
 const fs = require("node:fs");
 const path = require("node:path");
 const { loadIndexWithFakes } = require("./fake_admin");
@@ -30,6 +31,9 @@ const db = () => index.db;
 const F = "F1";
 const FIXTURE = path.join(__dirname, "..", "..", "test", "fixtures", "insights_cases.json");
 const cases = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+// BE1c-3b: the shared clock at the fixture's `now` (the same instant as
+// test_clock.js's TEST_NOW); every event time below is built from it.
+const testClock = installTestClock(Date.parse(cases.now));
 const ts = (iso) => FakeTimestamp.fromDate(new Date(iso));
 
 const KIND = {
@@ -43,7 +47,7 @@ const KIND = {
 };
 const byId = (kind, id) => KIND[kind].record(cases[kind].find((r) => r.id === id));
 
-let clock = Date.parse(cases.now);
+let clock = testClock.now();
 function tick() {
   clock += 1;
   db().clock = () => new Date(clock);
@@ -153,7 +157,8 @@ describe("BE1c-2b: archive, wipe, caps", () => {
     await change("sales", "s01", byId("sales", "s01"));
     await change("services", "v01", byId("services", "v01"));
     const late = write("sales", "s01", null);
-    const r = await exported.wipeFacilityData.run({ data: { facilityId: F }, auth: { uid: "owner", token: {} } });
+    // Each batch takes a second, as a real wipe takes time: "during" it exists.
+    const r = await commitsTake(db(), 1000, () => exported.wipeFacilityData.run({ data: { facilityId: F }, auth: { uid: "owner", token: {} } }));
     assert.equal(r.done, true);
     const { lastWipe } = db().read("facilities", F);
     late.time = new Date(lastWipe.finishedAt.toMillis() - 1).toISOString();
