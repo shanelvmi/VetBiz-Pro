@@ -24,6 +24,13 @@ section 9). **BE1b-4:** the last two 1st-gen callables (revokeAllSessions, platf
 Scheduler is not offered in africa-south1 (finding 6, section 6; deploy pending, docs/BE1B4_DEPLOY.md).
 Line numbers in the table are still those of `336756d`.
 
+**Tests and the date (BE1c-3b):** no test may depend on the real date. The functions tests read one
+shared clock (`functions/test/test_clock.js`, node:test mock timers on Date, fixed at
+2026-12-08T09:00Z) and build their event times from it; `functions/test/clock_guard.test.js` fails
+for a test file that does not install it. The Flutter tests read `test/helpers/test_clock.dart`
+(AppClock fixed at testNow, `testFirestoreClock`, `testTimestampNow`); `test/no_wall_clock_test.dart`
+refuses `DateTime.now()`, `Timestamp.now()` and a fake Firestore without a clock under test/.
+
 ## 0. Findings (most severe first)
 
 | # | Sev | Where | What | Recommended fix | Part |
@@ -365,7 +372,7 @@ desktop question is answered.
 | Desktop builds, Android distribution, whether iOS ships | the owner |
 | ~~`platform_config` contents~~ | **settled (BE1b-1)**: the app reads only `settings` (prices, trialDays, maxFacilitiesPerAdmin, maintenanceMode and maintenanceMessage, minimumVersion); before sign-in only maxFacilitiesPerAdmin (Register). Now: `settings` fetched by id by anyone; listing, and any other document, Platform Admin only |
 
-## 9. Open items (BE1b-3, updated BE1b-4, BE1c-1, BE1c-2a, BE1c-2b, BE1c-3)
+## 9. Open items (BE1b-3, updated BE1b-4, BE1c-1, BE1c-2a, BE1c-2b, BE1c-3, BE1c-3b)
 
 | Item | What is left | Who decides |
 |---|---|---|
@@ -383,6 +390,7 @@ desktop question is answered.
 | Counter drift | The counts are exact by construction (each event once, the same definitions as the app, a shared fixture tests both). **Checked nightly (BE1c-2b):** `recordDailySnapshots` compares `productStats` with the products it already pages (the counter read before and after the pages; a counter that moved in between is not compared) and `clientStats.total` with its `count()`, three point reads a facility; a mismatch is one JSON log line (`message: "counter check: mismatch"`) and `_jobs/recordDailySnapshots.counterCheck.{facility}`, shown by the console through `getCounterCheck` (Platform Admin). Never repaired: the owner uses Rebuild counters. Left: a change whose trigger has not run by 00:00 can show as a one-night mismatch; act when it is there two nights running. | owner (repair) |
 | Insights breakdowns (BE1c-2b) | `dailySummaries/breakdown_{day}` and `dailyServiceSummaries/breakdown_{day}`, written by the two summary triggers in the same transaction and under the same marker (one more read per event: the breakdown), capped at 1,000 names of 300 bytes a day (about 341 KB at worst; past it `other` and `capped`). The app reads a day raw when its breakdown and day summary disagree or it is capped, so correctness never depends on them; `rebuildInsightsDays` (2nd gen, africa-south1, Platform Admin, 31 days a call) recounts old days. Same collections, so no rule change; their maps are exempt from single-field indexes (docs/BE1C2B_INDEXES.md). Not covered: a breakdown is by stored name, so a product renamed mid-month shows as two names, as it did read raw. | noted |
 | Free-trial limit (BE1c-3, finding 7 second half) | **Built** (deploy pending: the `TRIAL_KEY_SECRET` secret first, docs/BE1C3_DEPLOY.md). `registerOwner` refuses a new account whose normalised email (lower case; Gmail dots and +tags) or phone (the app's phoneKey) holds a key of another uid; keys are HMAC-SHA256 with the secret, in `trialKeys` (server-only), written in the same transaction as the profile, so a failed registration uses nothing. `addFacility` gives the owner's one trial end (`ownerTrials/{uid}`), so deleting a facility and adding another no longer restarts it; past the end, a new facility needs a subscription. Console: Settings, Free Trial Limit (`manageTrialKeys`: attempts, look up, grant one exception, clear). Kept indefinitely; facility and account deletion leave them. Left, by decision: no per-network cap, no required email verification; a new email with a made-up phone still gets a trial; the secret must never change. | owner |
+| Tests that depend on the date (BE1c-3b) | **Fixed (BE1c-3b), test code only.** On 2026-12-10 the functions suite gave 340/349: counters and breakdowns built events from fixed times (2026-12-08) while `isTooOld` measured their age by the real clock (6-hour window), and one deletion test passed only because its fixed-date events were dropped for their age before the wipe check. Now one shared clock (functions/test/test_clock.js) and a guard (clock_guard.test.js); a wipe takes time under it (`commitsTake`). Flutter: no test failed with the real clock moved +40 and +400 days (121 files, probe); 64 files still read the real clock through `Timestamp.now()` or a fake Firestore without a clock, now the test clock, and the guard refuses both. Left (app code, not changed here): `Timestamp.now()` in debtors_screen.dart and user_detail_screen.dart; `DateTime.now` as the default clock of updates_carousel.dart (the New chip), announcement_service.dart, notification_feed.dart, notification_state_service.dart, support_contact_store.dart. Tests inject theirs, or pair with `wallClock()`. | noted |
 | Home's raw windows | Product movement and Visit activity still read every sale and service of 7 or 30 days (`InsightsDataLoader`). Next: BE1c-2c, from the breakdowns (quantity by name is stored; slow movers need the product ids sold). | owner (scope) |
 | Read counter in the app | Not built (PAGING_AUDIT, BE1c-2b): 149 direct `FirebaseFirestore.instance` calls in 80 files and no read hook in cloud_firestore. Tests measure each screen; Cloud Monitoring `document/read_count` gives a live figure. | owner |
 | Expired products | Not a counter: expiry moves with the clock. One `count()` of `expiry < now` (billed per 1,000 expired). | noted |
