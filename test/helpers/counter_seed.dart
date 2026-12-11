@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/data/facility_counters.dart';
 import 'package:vetbiz_pro/models/facility_counts.dart';
+import 'test_clock.dart';
 
 import 'fake_firestore.dart';
 
@@ -18,7 +19,7 @@ Future<void> seedClientCounter(FirebaseFirestore fs, {String facilityId = testFa
   await _counter(fs, facilityId, CounterDocs.clientStats).set({
     CounterFields.total: counts.total,
     CounterFields.types: counts.types,
-    CounterFields.rebuiltAt: Timestamp.now(),
+    CounterFields.rebuiltAt: testTimestampNow(),
   });
 }
 
@@ -30,6 +31,6 @@ Future<void> seedProductCounter(FirebaseFirestore fs, {String facilityId = testF
     CounterFields.total: counts.total,
     CounterFields.sellable: counts.sellable,
     CounterFields.lowStock: counts.lowStock,
-    CounterFields.rebuiltAt: Timestamp.now(),
+    CounterFields.rebuiltAt: testTimestampNow(),
   });
 }

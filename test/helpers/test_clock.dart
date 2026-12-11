@@ -5,6 +5,7 @@
 // date a test checks (a server-time stand-in in the fake Firestore, a
 // "written after this moment" bound): test/no_wall_clock_test.dart refuses
 // the real clock anywhere else under test/.
+import 'package:cloud_firestore/cloud_firestore.dart';
 // ignore: depend_on_referenced_packages
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,3 +35,7 @@ DateTime wallClock() => DateTime.now();
 
 /// The fake Firestore's server clock, reading AppClock (newFakeFirestore).
 final testFirestoreClock = Clock(AppClock.now);
+
+/// BE1c-3b: "now" as a Firestore Timestamp, by AppClock (never Timestamp.now(),
+/// which reads the real clock; test/no_wall_clock_test.dart refuses it).
+Timestamp testTimestampNow() => Timestamp.fromDate(AppClock.now());

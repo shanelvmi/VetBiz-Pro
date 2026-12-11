@@ -5,12 +5,13 @@
 // get returns, every document of a listener's first answer, then each
 // changed document).
 import 'dart:async';
+import 'test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 
 class CountingFirestore implements FirebaseFirestore {
-  CountingFirestore([FakeFirebaseFirestore? inner]) : inner = inner ?? FakeFirebaseFirestore();
+  CountingFirestore([FakeFirebaseFirestore? inner]) : inner = inner ?? FakeFirebaseFirestore(clock: testFirestoreClock);
 
   final FakeFirebaseFirestore inner;
   int listeners = 0;

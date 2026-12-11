@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'test_clock.dart';
 
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/l10n/app_localizations_en.dart';
@@ -115,12 +116,15 @@ Map<String, dynamic> posterData({bool urgent = false, bool fresh = false}) => {
   'kind': 'poster',
   'imageUrl': 'https://files.example/p.png',
   'urgent': urgent,
-  if (fresh) 'timestamp': Timestamp.now(),
+  // BE1c-3b: the sign-in page's carousel decides "New" by the real clock (its
+  // `now` defaults to DateTime.now, app code), so "fresh" is an hour before
+  // that same clock: true on any date, unlike a fixed moment.
+  if (fresh) 'timestamp': Timestamp.fromDate(wallClock().subtract(const Duration(hours: 1))),
 };
 
 /// None, one, or several (text, poster, text) Updates.
 Future<FakeFirebaseFirestore> dbWithUpdates(int count) async {
-  final db = FakeFirebaseFirestore();
+  final db = FakeFirebaseFirestore(clock: testFirestoreClock);
   for (var i = 1; i <= count; i++) {
     await addUpdate(db, '$i', i == 2 ? posterData() : const {});
   }

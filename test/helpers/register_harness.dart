@@ -3,6 +3,7 @@ import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'test_clock.dart';
 
 import 'package:vetbiz_pro/l10n/l10n.dart';
 import 'package:vetbiz_pro/screens/register_screen.dart';
@@ -133,7 +134,7 @@ Future<void> pumpRegister(
   tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
   addTearDown(tester.view.reset);
   final screen = RegisterScreen(
-    firestore: FakeFirebaseFirestore(),
+    firestore: FakeFirebaseFirestore(clock: testFirestoreClock),
     authService: auth ?? FakeRegisterAuth(),
     membershipService: membership ?? FakeRegisterMembership(),
   );

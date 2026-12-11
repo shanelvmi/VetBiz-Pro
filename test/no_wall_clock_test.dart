@@ -15,7 +15,12 @@ const _allowed = {
 };
 
 // Built from pieces so this file does not match itself.
-final _realClock = RegExp(['DateTime', r'\.now\(', '|', 'DateTime', r'\.timestamp\('].join());
+// BE1c-3b: also Firestore's Timestamp "now" (the real clock in its type) and a
+// fake Firestore built without a clock (its server time is the real clock).
+final _realClock = RegExp([
+  'DateTime', r'\.now\(', '|', 'DateTime', r'\.timestamp\(', '|',
+  r'\bTimestamp', r'\.now\(', '|', 'FakeFirebase', r'Firestore\(\)',
+].join());
 
 void main() {
   test('no real-clock read (DateTime.now) under test/ outside the clock helper', () {
@@ -29,7 +34,7 @@ void main() {
       }
     }
     expect(offenders, isEmpty,
-        reason: 'read dates from test/helpers/test_clock.dart (testNow, fixTestClock, wallClock)');
+        reason: 'read dates from test/helpers/test_clock.dart (testNow, fixTestClock, wallClock, testTimestampNow, testFirestoreClock)');
   });
 
   test('the allowed helper exists and is the only exception', () {
@@ -37,5 +42,22 @@ void main() {
       expect(File(path).existsSync(), isTrue, reason: path);
     }
     expect(_allowed, hasLength(1));
+  });
+
+  test('BE1c-3b: each real-clock read is caught, the test clock is not', () {
+    for (final line in [
+      'final t = ${'DateTime'}.now();',
+      "'at': ${'Timestamp'}.now(),",
+      'final db = ${'FakeFirebase'}Firestore();',
+    ]) {
+      expect(_realClock.hasMatch(line), isTrue, reason: line);
+    }
+    for (final line in [
+      "'at': testTimestampNow(),",
+      'final db = ${'FakeFirebase'}Firestore(clock: testFirestoreClock);',
+      'Timestamp.fromDate(testNow)',
+    ]) {
+      expect(_realClock.hasMatch(line), isFalse, reason: line);
+    }
   });
 }
