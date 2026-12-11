@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -73,7 +74,7 @@ void main() {
   });
 
   test('an edit is dated (updatedAt), so a removal before it no longer hides it', () async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     final service = AnnouncementService(firestore: db);
     await service.save(AnnouncementDraft(kind: AnnouncementKind.text, title: 'Hello', message: 'World'));
     final doc = (await db.collection(Collections.publicAnnouncements).get()).docs.single;

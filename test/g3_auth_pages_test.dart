@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -82,7 +83,7 @@ void main() {
     await tester.pump();
   }
 
-  Widget login([FirebaseFirestore? db]) => LoginScreen(authService: _NoAuth(), firestore: db ?? FakeFirebaseFirestore());
+  Widget login([FirebaseFirestore? db]) => LoginScreen(authService: _NoAuth(), firestore: db ?? FakeFirebaseFirestore(clock: testFirestoreClock));
 
   group('Login page', () {
     testWidgets('the removed texts are gone; the heading is one line', (tester) async {
@@ -123,7 +124,7 @@ void main() {
     });
 
     testWidgets('reads the support contact once, whatever rebuilds', (tester) async {
-      final db = _CountingFirestore(FakeFirebaseFirestore());
+      final db = _CountingFirestore(FakeFirebaseFirestore(clock: testFirestoreClock));
       await pump(tester, login(db));
       tester.view.physicalSize = const Size(390, 800);
       await tester.pump();
@@ -147,7 +148,7 @@ void main() {
       }
     }
   });
-  Widget register([FirebaseFirestore? db]) => RegisterScreen(firestore: db ?? FakeFirebaseFirestore());
+  Widget register([FirebaseFirestore? db]) => RegisterScreen(firestore: db ?? FakeFirebaseFirestore(clock: testFirestoreClock));
 
   group('Register page', () {
     testWidgets('the footer sits below the card, full width', (tester) async {
@@ -159,7 +160,7 @@ void main() {
     });
 
     testWidgets('reads the support contact once, whatever rebuilds', (tester) async {
-      final db = _CountingFirestore(FakeFirebaseFirestore());
+      final db = _CountingFirestore(FakeFirebaseFirestore(clock: testFirestoreClock));
       await pump(tester, register(db));
       tester.view.physicalSize = const Size(390, 800);
       await tester.pump();

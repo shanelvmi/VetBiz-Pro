@@ -6,6 +6,7 @@
 // query on the fake Firestore, as an admin and as an assistant (two scoped
 // queries merged), and resize 1200 -> 400 -> 1200.
 import 'dart:async';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -25,7 +26,7 @@ const _facility = 'facility1';
 const _uid = 'assistant1';
 
 Future<FakeFirebaseFirestore> _threeEntries() async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final logs = fs
       .collection(Collections.facilities)
       .doc(_facility)

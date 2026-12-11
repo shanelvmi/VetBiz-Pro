@@ -13,12 +13,13 @@ import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/screens/dashboard/notifications_screen.dart';
 import 'package:vetbiz_pro/services/notification_feed.dart';
 import 'package:vetbiz_pro/ui/polish/section_label.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/notification_harness.dart';
 
 /// n1, n2 unread (n2 needs action: critical stock); n3 read.
 Future<NotificationFeedController> _feed(WidgetTester tester, {bool urgent = false}) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final at = t0.subtract(const Duration(hours: 1));
   final c = (await tester.runAsync(() async {
     await seed(fs, 'n1', 'lowStock', createdAt: at);

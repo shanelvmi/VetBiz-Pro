@@ -5,6 +5,7 @@
 // bell's unread number (NOTIF-2d, docs/design/notifications.md section 3):
 // 1 to 9 then 9+, per person, persistent items counted, the trial not.
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -49,7 +50,7 @@ Widget _rows(String name) => ListView(
 
 Future<NotificationFeedController> _feed(WidgetTester tester) async {
   SharedPreferences.setMockInitialValues({});
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final c =
       (await tester.runAsync(() async {
         await seed(fs, 'n1', 'lowStock');
@@ -98,7 +99,7 @@ void main() {
     });
 
     test('per person, persistent items counted, read and the trial not', () async {
-      final fs = FakeFirebaseFirestore();
+      final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       final subs = Subs()..facts = const SubscriptionFacts(trialInfo: (title: 'Free Trial', message: '20 days left'));
       await seed(fs, 'n1', 'lowStock');
       await seed(fs, 'n2', 'paymentReceived');

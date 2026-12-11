@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vetbiz_pro/data/subscription_notice_stage.dart';
 import 'package:vetbiz_pro/services/notification_feed.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/notification_harness.dart';
 
@@ -14,7 +15,7 @@ NotificationItem itemOf(NotificationFeedController c, String id) => c.items.firs
 
 void main() {
   testWidgets('a routine row offers Mark as read, Remove and Open; read, it offers Mark as unread', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'stock', 'lowStock', relatedType: 'product', relatedId: 'p1');
     await seed(fs, 'pay', 'paymentReceived');
     final c = newFeed(fs, 'A', Clock());
@@ -40,7 +41,7 @@ void main() {
   });
 
   testWidgets('persistent rows: no Remove, the reason line instead', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final subs = Subs()..facts = expiring;
     await seed(fs, 'pending', 'assistantPending');
     await seed(fs, 'rej', 'subscription_rejected');
@@ -63,7 +64,7 @@ void main() {
   });
 
   testWidgets('the trial row explains itself too', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final subs = Subs()..facts = const SubscriptionFacts(trialInfo: (title: 'Free Trial', message: '20 days left'));
     final c = newFeed(fs, 'A', Clock(), subs: subs);
     addTearDown(c.dispose);
@@ -74,7 +75,7 @@ void main() {
   });
 
   testWidgets('tapping a row marks it read for me only', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'n1', 'newClient');
     final a = newFeed(fs, 'A', Clock());
     final b = newFeed(fs, 'B', Clock())..start();
@@ -88,7 +89,7 @@ void main() {
   });
 
   testWidgets('a single Remove has no dialog, only the Undo toast; Undo puts it back', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'n1', 'lowStock');
     final a = newFeed(fs, 'A', Clock());
     final b = newFeed(fs, 'B', Clock())..start();
@@ -109,7 +110,7 @@ void main() {
   });
 
   testWidgets('Remove read ones: confirmation, only read removable ones, then Undo restores', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'r1', 'lowStock');
     await seed(fs, 'r2', 'serviceRecorded');
     await seed(fs, 'u1', 'paymentReceived');
@@ -135,7 +136,7 @@ void main() {
   });
 
   testWidgets('cancelling the confirmation removes nothing; there is no delete everything', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'r1', 'lowStock');
     final c = newFeed(fs, 'A', Clock());
     addTearDown(c.dispose);
@@ -152,7 +153,7 @@ void main() {
   });
 
   testWidgets('Mark all as read is per person on the screen', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'n1', 'lowStock');
     final a = newFeed(fs, 'A', Clock());
     final b = newFeed(fs, 'B', Clock())..start();
@@ -167,7 +168,7 @@ void main() {
 
   testWidgets('the empty state keeps its plain texts, in the dropdown too', (tester) async {
     for (final dropdown in [false, true]) {
-      final c = newFeed(FakeFirebaseFirestore(), 'A', Clock());
+      final c = newFeed(FakeFirebaseFirestore(clock: testFirestoreClock), 'A', Clock());
       await pumpNotifications(tester, c, dropdown: dropdown);
       expect(find.text('No notifications'), findsWidgets, reason: 'dropdown: $dropdown');
       expect(find.text('New updates from your facility will appear here.'), findsOneWidget);

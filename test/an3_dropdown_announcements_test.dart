@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/l10n/l10n.dart';
@@ -42,7 +43,7 @@ void main() {
   late FakeFirebaseFirestore fs;
   late NotificationFeedController c;
 
-  setUp(() => fs = FakeFirebaseFirestore());
+  setUp(() => fs = FakeFirebaseFirestore(clock: testFirestoreClock));
 
   Future<void> pump(WidgetTester tester,
       {double width = 390, bool dark = false, String locale = 'en', ImageProvider Function(String)? imageFor}) async {
@@ -129,7 +130,7 @@ void main() {
   testWidgets('no overflow at 360, 390, 768 and 1200 in Light, Dark and Kiswahili', (tester) async {
     final longTitle = List.filled(12, 'Mafunzo').join(' ');
     await _announce(fs, 'T1', {'title': longTitle, 'message': List.filled(60, 'Wafugaji').join(' ')});
-    await _announce(fs, 'P1', {..._posterData(), 'title': longTitle, 'timestamp': Timestamp.now()});
+    await _announce(fs, 'P1', {..._posterData(), 'title': longTitle, 'timestamp': testTimestampNow()});
     for (final width in [360.0, 390.0, 768.0, 1200.0]) {
       for (final dark in [false, true]) {
         for (final locale in ['en', 'sw']) {

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -39,14 +40,14 @@ void main() {
   }
 
   testWidgets('with the Settings title: the same rows as the dashboard Help', (tester) async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     await db.collection(Collections.appConfig).doc(SupportContactFields.docId).set(helpDialogContact);
     await open(tester, db);
     expect(helpDialogTexts(tester), [_en.settings_helpSupport, ...helpDialogExpectedRows.skip(1)]);
   });
 
   testWidgets('an empty document: the title, the plain sentence and Close only', (tester) async {
-    await open(tester, FakeFirebaseFirestore());
+    await open(tester, FakeFirebaseFirestore(clock: testFirestoreClock));
     expect(helpDialogTexts(tester), [_en.settings_helpSupport, _en.dashboard_supportIntro(AppInfo.name), _en.common_close]);
   });
 

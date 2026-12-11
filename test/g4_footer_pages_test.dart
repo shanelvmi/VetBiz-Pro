@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -274,7 +275,7 @@ void main() {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       theme: AppTheme.build(AppColorTheme.pasture, Brightness.light),
-      home: Scaffold(body: SingleChildScrollView(child: ContactDetailsCard(firestore: FakeFirebaseFirestore()))),
+      home: Scaffold(body: SingleChildScrollView(child: ContactDetailsCard(firestore: FakeFirebaseFirestore(clock: testFirestoreClock)))),
     ));
     await tester.pumpAndSettle();
     const hint = 'Icons appear on the sign-in page once a link is saved.';

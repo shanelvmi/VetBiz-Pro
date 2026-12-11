@@ -33,7 +33,7 @@ void _expect(WidgetTester tester, String name, Finder root) =>
 
 /// The notifications every look shows: one of each class, with a long text.
 Future<NotificationFeedController> _feed(WidgetTester tester) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   // Two hours before now, so "2 hours ago" never changes from day to day.
   final clock = Clock()..now = testNow;
   final at = clock.now.subtract(const Duration(hours: 2));

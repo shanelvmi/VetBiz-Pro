@@ -100,7 +100,7 @@ void main() {
 
   group('a facility added after the owner\'s trial: no trial, needs a subscription', () {
     Future<SubscriptionProvider> facility(Duration trialEndFromNow) async {
-      final fs = FakeFirebaseFirestore();
+      final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       // As addFacility writes it: created now, with the owner's trial end.
       await fs.collection('facilities').doc('F9').set({
         'name': 'Second',

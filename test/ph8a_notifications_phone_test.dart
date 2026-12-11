@@ -13,7 +13,7 @@ import 'helpers/screen_size_matrix.dart';
 import 'helpers/test_clock.dart';
 
 Future<NotificationFeedController> _feed(WidgetTester tester, {int window = 200}) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final clock = Clock()..now = testNow;
   final at = clock.now.subtract(const Duration(hours: 2));
   final c = (await tester.runAsync(() async {

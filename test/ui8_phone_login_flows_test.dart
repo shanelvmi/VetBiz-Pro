@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/l10n/l10n.dart';
 import 'package:vetbiz_pro/screens/login_screen.dart';
@@ -65,7 +66,7 @@ void main() {
 
   testWidgets('Sign in sends the typed email and password', (tester) async {
     final auth = _RecordingAuth();
-    await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844, auth: auth);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844, auth: auth);
     await _settle(tester);
     await tester.enterText(find.byType(TextField).first, ' amina@example.com ');
     await tester.enterText(find.byType(TextField).last, 'Secret123');
@@ -76,7 +77,7 @@ void main() {
 
   testWidgets('Remember my email stores the email only; unticked, it is removed', (tester) async {
     final auth = _RecordingAuth();
-    await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844, auth: auth);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844, auth: auth);
     await _settle(tester);
     await tester.tap(find.text(_en.login_rememberMe));
     await tester.enterText(find.byType(TextField).first, 'amina@example.com');
@@ -98,7 +99,7 @@ void main() {
 
   testWidgets('Forgot Password? asks for the email, then sends the reset', (tester) async {
     final auth = _RecordingAuth();
-    await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844, auth: auth);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844, auth: auth);
     await _settle(tester);
     await tester.tap(find.text(_en.login_forgotPassword));
     await _settle(tester);
@@ -111,7 +112,7 @@ void main() {
   });
 
   testWidgets('Help opens the help sheet', (tester) async {
-    await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844);
     await _settle(tester);
     await tester.tap(find.byKey(AuthPhoneControls.helpKey));
     await tester.pumpAndSettle();
@@ -120,7 +121,7 @@ void main() {
   });
 
   testWidgets('EN | SW switches the page to Kiswahili and back', (tester) async {
-    await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844, followLanguage: true);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844, followLanguage: true);
     await _settle(tester);
     await tester.tap(find.byKey(AuthLanguageSwitch.segmentKey('sw')));
     await tester.pumpAndSettle();

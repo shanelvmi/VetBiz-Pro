@@ -2,6 +2,7 @@
 // somewhere else. shareLatest (and mergedLogStream, built on it) must give
 // every listener, early or late, the latest value at once.
 import 'dart:async';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -75,7 +76,7 @@ void main() {
   });
 
   test('mergedLogStream: two listeners at the same time both get the merged list', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final logs = fs.collection('logs');
     await logs.add({'userId': 'u1', 'timestamp': Timestamp.fromDate(DateTime(2026, 10, 1, 9))});
     await logs.add({'targetUserId': 'u1', 'timestamp': Timestamp.fromDate(DateTime(2026, 10, 1, 10))});

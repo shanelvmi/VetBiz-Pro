@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -24,7 +25,7 @@ void main() {
     String appVersion = '1.0.0',
     ThemeMode themeMode = ThemeMode.light,
   }) async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     if (setMinimum) {
       await db.collection(Collections.platformConfig).doc('settings').set({'minimumVersion': minimumVersion});
     }

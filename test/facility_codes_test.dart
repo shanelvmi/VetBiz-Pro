@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +10,7 @@ import 'package:vetbiz_pro/services/facility_codes.dart';
 // that show a facility's code read it from the facility document.
 void main() {
   test('fetch reads each code from the facility document', () async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     await db.collection(Collections.facilities).doc('F1').set({'name': 'Ukuli', 'code': 'AAAA1111'});
     await db.collection(Collections.facilities).doc('F2').set({'name': 'No code yet'});
     await db.collection(Collections.facilities).doc('F3').set({'name': 'Empty', 'code': ''});
@@ -20,7 +21,7 @@ void main() {
   });
 
   test('no ids, no reads', () async {
-    expect(await FacilityCodes(firestore: FakeFirebaseFirestore()).fetch(const []), isEmpty);
+    expect(await FacilityCodes(firestore: FakeFirebaseFirestore(clock: testFirestoreClock)).fetch(const []), isEmpty);
   });
 
   // Every `['code']` read left in lib/, and why it is not a profile's copy.

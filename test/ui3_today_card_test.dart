@@ -4,6 +4,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -52,7 +53,7 @@ Future<FacilityProvider> _card(
   tester.platformDispatcher.accessibilityFeaturesTestValue =
       reduceMotion ? const FakeAccessibilityFeatures(disableAnimations: true) : const FakeAccessibilityFeatures();
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-  final facilities = FacilityProvider(firestore: FakeFirebaseFirestore());
+  final facilities = FacilityProvider(firestore: FakeFirebaseFirestore(clock: testFirestoreClock));
   await facilities.setFacility(id: 'f1', name: facility, type: 'Agrovet');
   final ui = UiSettingsProvider();
   await tester.pumpWidget(MultiProvider(

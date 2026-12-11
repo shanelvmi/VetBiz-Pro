@@ -1,6 +1,7 @@
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/config/app_timeouts.dart';
 import 'package:vetbiz_pro/l10n/l10n.dart';
@@ -64,7 +65,7 @@ void main() {
     final auth = _FakeAuth();
     final membership = _FakeMembership();
     final state = await pump(
-        tester, RegisterScreen(firestore: FakeFirebaseFirestore(), authService: auth, membershipService: membership));
+        tester, RegisterScreen(firestore: FakeFirebaseFirestore(clock: testFirestoreClock), authService: auth, membershipService: membership));
     expect(identical(state.authServiceInUse, auth), isTrue);
     expect(identical(state.membershipServiceInUse, membership), isTrue);
 
@@ -74,7 +75,7 @@ void main() {
   });
 
   testWidgets('none given: the real services, unchanged', (tester) async {
-    final state = await pump(tester, RegisterScreen(firestore: FakeFirebaseFirestore()));
+    final state = await pump(tester, RegisterScreen(firestore: FakeFirebaseFirestore(clock: testFirestoreClock)));
     // Building did not reach Firebase (the services are made when first used).
     expect(tester.takeException(), isNull);
     // The real ones need a Firebase app, which a widget test does not have.

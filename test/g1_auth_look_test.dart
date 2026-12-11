@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -49,8 +50,8 @@ void main() {
       tester.runAsync<String?>(() async => (await SharedPreferences.getInstance()).getString('ui_theme_mode'));
 
   Widget screenOf(_Screen s) => switch (s) {
-        _Screen.login => LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore()),
-        _Screen.register => RegisterScreen(firestore: FakeFirebaseFirestore()),
+        _Screen.login => LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore(clock: testFirestoreClock)),
+        _Screen.register => RegisterScreen(firestore: FakeFirebaseFirestore(clock: testFirestoreClock)),
       };
 
   Widget app(UiSettingsProvider ui, Widget home) => ChangeNotifierProvider.value(

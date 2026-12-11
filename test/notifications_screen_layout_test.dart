@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vetbiz_pro/data/subscription_notice_stage.dart';
 import 'package:vetbiz_pro/services/notification_feed.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/notification_harness.dart';
 
@@ -17,7 +18,7 @@ NotificationItem itemOf(NotificationFeedController c, String id) => c.items.firs
 void main() {
   swahiliTests();
   testWidgets('swipe at 390 px: left removes, right toggles read; nothing on a persistent row', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'n1', 'lowStock');
     await seed(fs, 'n2', 'newClient', createdAt: t0.subtract(const Duration(minutes: 1)));
     await seed(fs, 'p1', 'assistantPending', createdAt: t0.subtract(const Duration(minutes: 2)));
@@ -51,7 +52,7 @@ void main() {
   });
 
   testWidgets('selection mode: checkboxes, never on persistent rows, Remove selected with Undo', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'n1', 'lowStock');
     await seed(fs, 'n2', 'paymentReceived');
     await seed(fs, 'p1', 'assistantPending');
@@ -76,7 +77,7 @@ void main() {
   });
 
   testWidgets('Load older on the full screen; not in the dropdown', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     for (var i = 1; i <= 5; i++) {
       await seed(fs, 'n$i', 'lowStock', createdAt: t0.subtract(Duration(minutes: i)));
     }
@@ -95,7 +96,7 @@ void main() {
   });
 
   testWidgets('the wide table has the menu on every row; tapping a row reads it', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'n1', 'lowStock');
     final c = newFeed(fs, 'A', Clock());
     addTearDown(c.dispose);
@@ -113,7 +114,7 @@ void main() {
   for (final dark in [false, true]) {
     for (final width in [360.0, 390.0]) {
       testWidgets('no overflow at $width px, ${dark ? 'Dark' : 'Light'}; menus and checkboxes are 48 px', (tester) async {
-        final fs = FakeFirebaseFirestore();
+        final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
         final subs = Subs()..facts = expiring;
         await seed(fs, 'n1', 'criticalStock',
             title: 'Critical stock: Oxytetracycline 20% long-acting injection 100 ml', relatedType: 'product', relatedId: 'p');
@@ -139,7 +140,7 @@ void main() {
   }
 
   testWidgets('the dropdown at 400 px: menus, Remove read ones, no overflow in Dark', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'n1', 'lowStock', title: 'Low stock: a product with a very long name that wraps on two lines');
     final c = newFeed(fs, 'A', Clock());
     addTearDown(c.dispose);
@@ -159,7 +160,7 @@ void main() {
 void swahiliTests() {
   for (final dark in [false, true]) {
     testWidgets('Kiswahili at 360 px, ${dark ? 'Dark' : 'Light'}: no overflow, full screen and dropdown', (tester) async {
-      final fs = FakeFirebaseFirestore();
+      final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       final subs = Subs()..facts = expiring;
       await seed(fs, 'n1', 'lowStock', relatedType: 'product', relatedId: 'p');
       await seed(fs, 'p1', 'assistantPending');

@@ -1,6 +1,7 @@
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/config/app_info.dart';
 import 'package:vetbiz_pro/config/app_limits.dart';
@@ -86,7 +87,7 @@ void main() {
     // LG1: on phones (390) the flat Updates section, no card.
     final updates = width < 600 ? LoginScreen.phoneUpdatesKey : UpdatesCard.surfaceKey;
     testWidgets('$width: no updates, the Updates card with the calm panel beside or below the login card', (tester) async {
-      await pumpLogin(tester, FakeFirebaseFirestore(), width: width, height: 2400);
+      await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: width, height: 2400);
       expect(find.byKey(updates), findsOneWidget);
       expect(find.byKey(UpdatesCarousel.emptyKey), findsOneWidget);
       expect(find.text(_en.updates_empty), findsOneWidget);
@@ -130,7 +131,7 @@ void main() {
   // POL3 (owner rule: flat cards): the frame's shadow (AN4: half strength)
   // is gone; a hairline in the border role, drawn in front of the card.
   testWidgets('the page frame is flat: no shadow, a hairline in the border role', (tester) async {
-    await pumpLogin(tester, FakeFirebaseFirestore());
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock));
     final c = AppColors.fromTheme(AppColorTheme.pasture);
     final frame = tester.widget<Container>(find.byKey(AuthCard.surfaceKey));
     expect((frame.decoration! as BoxDecoration).boxShadow, anyOf(isNull, isEmpty));

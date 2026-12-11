@@ -1,5 +1,6 @@
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/data/support_contact_fields.dart';
@@ -94,7 +95,7 @@ void main() {
     });
 
     test('load reads app_config/support_contact; a missing document is empty', () async {
-      final db = FakeFirebaseFirestore();
+      final db = FakeFirebaseFirestore(clock: testFirestoreClock);
       expect((await SupportContact.load(db)).hasContactRows, isFalse);
       await db.collection(Collections.appConfig).doc(SupportContactFields.docId).set({'email': 'a@b.co', 'instagram': 'instagram.com/v'});
       final c = await SupportContact.load(db);

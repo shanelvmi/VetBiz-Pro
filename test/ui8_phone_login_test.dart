@@ -8,6 +8,7 @@
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/config/app_info.dart';
 import 'package:vetbiz_pro/l10n/l10n.dart';
@@ -89,7 +90,7 @@ void main() {
   // In Roboto, as on a phone: the square test font is about twice as wide.
   for (final (width, l10n) in [(360.0, _en), (390.0, _en), (412.0, _en), (390.0, _sw), (412.0, _sw)]) {
     testWidgets('$width ${l10n.localeName}: Remember my email at the left, Forgot Password? at the right, one row', (tester) async {
-      await pumpLogin(tester, FakeFirebaseFirestore(), width: width, height: 900, locale: Locale(l10n.localeName), realFont: true);
+      await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: width, height: 900, locale: Locale(l10n.localeName), realFont: true);
       await _settle(tester);
       final remember = _rect(tester, find.text(l10n.login_rememberMe));
       final forgot = _rect(tester, find.text(l10n.login_forgotPassword));
@@ -103,7 +104,7 @@ void main() {
   for (final size in const [Size(360, 740), Size(390, 844), Size(412, 915)]) {
     final at = '${size.width.toInt()}x${size.height.toInt()}';
     testWidgets('$at: the whole form on screen without scrolling', (tester) async {
-      await pumpLogin(tester, FakeFirebaseFirestore(), width: size.width, height: size.height);
+      await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: size.width, height: size.height);
       await _settle(tester);
       expect(tester.widget<AuthPhoneHeader>(find.byKey(LoginScreen.phoneBrandKey)).collapsed, isFalse);
       expect(find.byKey(AuthPhoneHeader.taglineKey), findsOneWidget);
@@ -117,7 +118,7 @@ void main() {
     for (final size in const [Size(360, 640), Size(390, 844)]) {
       final at = '${size.width.toInt()}x${size.height.toInt()}';
       testWidgets('$at, keyboard 280, $field focused: the header one line, the field and Sign in on screen', (tester) async {
-        await pumpLogin(tester, FakeFirebaseFirestore(), width: size.width, height: size.height);
+        await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: size.width, height: size.height);
         await _settle(tester);
         final focused = field == 'email' ? find.byType(TextField).first : find.byType(TextField).last;
         await tester.tap(focused);
@@ -145,7 +146,7 @@ void main() {
     for (final theme in AppColorTheme.all) {
       for (final brightness in Brightness.values) {
         final where = '${theme.id} ${brightness.name}';
-        await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844, theme: theme, brightness: brightness);
+        await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844, theme: theme, brightness: brightness);
         await _settle(tester);
         final colors = tester.element(find.byType(LoginScreen)).colors;
         for (final field in find.byType(TextField).evaluate()) {
@@ -169,7 +170,7 @@ void main() {
   });
 
   testWidgets('the entrance: the header then the form, once; not again on a resize', (tester) async {
-    await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844);
     final entrances = find.descendant(of: find.byType(LoginScreen), matching: find.byType(AuthEntrance));
     expect(entrances, findsNWidgets(2));
     expect(find.descendant(of: entrances.first, matching: find.byKey(LoginScreen.phoneBrandKey)), findsOneWidget);
@@ -187,7 +188,7 @@ void main() {
   });
 
   testWidgets('reduced motion: no entrance at all', (tester) async {
-    await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844, reduceMotion: true);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844, reduceMotion: true);
     for (final e in find.byType(AuthEntrance).evaluate()) {
       final fades = find.descendant(of: find.byWidget(e.widget), matching: find.byType(FadeTransition));
       for (final f in fades.evaluate()) {
@@ -201,7 +202,7 @@ void main() {
       for (final locale in const [Locale('en'), Locale('sw')]) {
         final at = '${size.width.toInt()}x${size.height.toInt()} ${brightness.name} ${locale.languageCode}';
         testWidgets('$at: no overflow', (tester) async {
-          await pumpLogin(tester, FakeFirebaseFirestore(), width: size.width, height: size.height, brightness: brightness, locale: locale);
+          await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: size.width, height: size.height, brightness: brightness, locale: locale);
           await _settle(tester);
           expect(tester.takeException(), isNull);
           expect(find.byType(AuthPhoneHeader), findsOneWidget);

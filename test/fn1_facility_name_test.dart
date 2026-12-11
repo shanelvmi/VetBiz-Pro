@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -71,7 +72,7 @@ void _expectNameOnly(String text, List<String> typeWords, String where) {
 
 Future<FacilityProvider> _provider(Map<String, String?> f) async {
   SharedPreferences.setMockInitialValues({});
-  final provider = FacilityProvider(firestore: FakeFirebaseFirestore());
+  final provider = FacilityProvider(firestore: FakeFirebaseFirestore(clock: testFirestoreClock));
   // Its constructor loads the device's saved facility; let that finish
   // first, or it overwrites the one set below.
   await Future<void>.delayed(const Duration(milliseconds: 10));

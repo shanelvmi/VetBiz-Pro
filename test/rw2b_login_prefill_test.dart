@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -49,7 +50,7 @@ void main() {
       tester,
       LoginScreen(
         authService: _NoAuth(),
-        firestore: FakeFirebaseFirestore(),
+        firestore: FakeFirebaseFirestore(clock: testFirestoreClock),
         initialEmail: 'amina@example.com',
         errorMessage: en.register_accountCreatedSignIn,
       ),
@@ -61,7 +62,7 @@ void main() {
   });
 
   testWidgets('none given: the remembered email, as before', (tester) async {
-    await pumpLogin(tester, LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore()),
+    await pumpLogin(tester, LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore(clock: testFirestoreClock)),
         {'remembered_email': 'someone.else@example.com'});
     expect(emailText(tester), 'someone.else@example.com');
     await finish(tester);

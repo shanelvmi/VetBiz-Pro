@@ -13,6 +13,7 @@ import 'package:vetbiz_pro/screens/login_screen.dart';
 import 'package:vetbiz_pro/screens/register_screen.dart';
 import 'package:vetbiz_pro/theme/app_palette.dart';
 import 'package:vetbiz_pro/theme/app_theme.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/login_harness.dart';
 import 'helpers/register_harness.dart';
@@ -59,7 +60,7 @@ Future<void> _pumpEditProfile(WidgetTester tester, Size size, {required bool mod
     themeAnimationDuration: Duration.zero,
     // No userData: the profile's live listener needs a signed-in Firebase
     // user; the frame and the fields are what this pins.
-    home: RegisterScreen(firestore: FakeFirebaseFirestore(), isUpdating: true, isModal: modal),
+    home: RegisterScreen(firestore: FakeFirebaseFirestore(clock: testFirestoreClock), isUpdating: true, isModal: modal),
   ));
   await tester.pump();
 }
@@ -76,7 +77,7 @@ void main() {
     };
     for (final MapEntry(key: name, value: (count, locale, brightness)) in login.entries) {
       testWidgets('ui8-login-$name-$at: the wide sign-in page is unchanged', (tester) async {
-        final db = count == 0 ? FakeFirebaseFirestore() : await dbWithUpdates(count);
+        final db = count == 0 ? FakeFirebaseFirestore(clock: testFirestoreClock) : await dbWithUpdates(count);
         await pumpLogin(tester, db, width: size.width, height: size.height, locale: locale, brightness: brightness);
         await _settle(tester);
         expectSameFingerprint('ui8-login-$name-$at', '${_errors(tester)}${treeFingerprint(tester, find.byType(LoginScreen))}');

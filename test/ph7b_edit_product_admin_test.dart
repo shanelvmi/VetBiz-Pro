@@ -14,6 +14,7 @@ import 'package:vetbiz_pro/providers/product_provider.dart';
 import 'package:vetbiz_pro/screens/products/products_screen.dart';
 import 'package:vetbiz_pro/screens/products/view_batches_screen.dart';
 import 'package:vetbiz_pro/ui/feedback/friendly_error.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/fake_firestore.dart';
 import 'helpers/ph5b_finders.dart';
@@ -27,7 +28,7 @@ Finder _editIn(Finder root) => find.descendant(of: root, matching: find.byToolti
 void main() {
   group('the guard', () {
     Future<(FakeFirebaseFirestore, ProductProvider)> provider({required bool admin}) async {
-      final fs = FakeFirebaseFirestore();
+      final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       await ph7SeedProducts(fs, [ph7Products[6]]);
       return (fs, ProductProvider(firestore: fs, currentUserInfo: testUserInfo, isAdmin: () => admin));
     }
@@ -43,7 +44,7 @@ void main() {
     });
 
     test('without isAdmin nobody may edit (the helpers ServiceProvider makes only move stock)', () async {
-      final fs = FakeFirebaseFirestore();
+      final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       await expectLater(ProductProvider(firestore: fs).updateProduct(ph7LongProduct), throwsA(isA<AdminOnlyException>()));
     });
 

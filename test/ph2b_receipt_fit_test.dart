@@ -8,6 +8,7 @@ import 'package:vetbiz_pro/models/service.dart';
 import 'package:vetbiz_pro/providers/facility_provider.dart';
 import 'package:vetbiz_pro/screens/sales/receipt_preview_screen.dart';
 import 'package:vetbiz_pro/screens/services/service_receipt_preview_screen.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/screen_size_matrix.dart';
 
@@ -63,7 +64,7 @@ Finder _receipt() => find.byType(ClipPath).first;
 Future<void> _pump(WidgetTester tester, Widget screen, Size size, MatrixLook look) async {
   SharedPreferences.setMockInitialValues({});
   final facility = (await tester.runAsync(() async {
-    final p = FacilityProvider(firestore: FakeFirebaseFirestore());
+    final p = FacilityProvider(firestore: FakeFirebaseFirestore(clock: testFirestoreClock));
     await Future<void>.delayed(const Duration(milliseconds: 10));
     await p.setFacility(id: 'f1', name: matrixLongFacilityName, type: 'Agrovet');
     return p;

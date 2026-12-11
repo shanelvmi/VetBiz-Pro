@@ -1,6 +1,7 @@
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/data/support_contact_fields.dart';
@@ -41,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  setUp(() => db = FakeFirebaseFirestore());
+  setUp(() => db = FakeFirebaseFirestore(clock: testFirestoreClock));
 
   group('Contact Details form', () {
     testWidgets('has the six optional link fields, filled from the document', (tester) async {

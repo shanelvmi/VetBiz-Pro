@@ -18,6 +18,7 @@ import 'package:vetbiz_pro/ui/polish/filter_row.dart';
 import 'package:vetbiz_pro/ui/polish/page_card.dart';
 import 'package:vetbiz_pro/widgets/list_page_bar.dart';
 import 'package:vetbiz_pro/widgets/shell/page_header.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/notification_harness.dart';
 import 'helpers/ph8b_team.dart';
@@ -36,7 +37,7 @@ const _looks = [(MatrixLook.light, 1.0), (MatrixLook.light, 1.3), (MatrixLook.ki
 Finder _row(String key) => find.byKey(ValueKey('settingsHub-$key'));
 
 Future<NotificationFeedController> _feed(WidgetTester tester) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final at = t0.subtract(const Duration(hours: 1));
   final c = (await tester.runAsync(() async {
     for (var i = 0; i < 14; i++) {

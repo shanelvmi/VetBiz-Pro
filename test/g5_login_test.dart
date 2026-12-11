@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/l10n/l10n.dart';
 import 'package:vetbiz_pro/providers/ui_settings_provider.dart';
@@ -40,7 +41,7 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           locale: locale,
           theme: AppTheme.build(AppColorTheme.pasture, Brightness.light),
-          home: LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore()),
+          home: LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore(clock: testFirestoreClock)),
         ),
       ),
     );

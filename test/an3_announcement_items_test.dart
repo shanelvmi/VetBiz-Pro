@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/data/announcement_fields.dart';
 import 'package:vetbiz_pro/data/collections.dart';
@@ -60,7 +61,7 @@ void main() {
     late Clock clock;
 
     setUp(() async {
-      db = FakeFirebaseFirestore();
+      db = FakeFirebaseFirestore(clock: testFirestoreClock);
       clock = Clock()..now = DateTime(2026, 10, 26);
       final col = db.collection(Collections.publicAnnouncements);
       await col.doc('P1').set({

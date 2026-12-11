@@ -7,6 +7,7 @@ import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vetbiz_pro/screens/login_screen.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/login_harness.dart';
 import 'helpers/tree_fingerprint.dart';
@@ -42,7 +43,7 @@ void main() {
     ];
     for (final (name, count, locale) in states) {
       testWidgets('lg1-login-$name-$at: the wide login is unchanged', (tester) async {
-        final db = count == 0 ? FakeFirebaseFirestore() : await dbWithUpdates(count);
+        final db = count == 0 ? FakeFirebaseFirestore(clock: testFirestoreClock) : await dbWithUpdates(count);
         await pumpLogin(tester, db, width: size.width, height: size.height, locale: locale);
         await _settle(tester);
         _expect(tester, 'lg1-login-$name-$at');

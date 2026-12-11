@@ -4,6 +4,7 @@
 // menu and the wide top bar's profile menu. It stays a label (no tap), as it
 // was before UI3.
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -42,7 +43,7 @@ Future<FacilityProvider> _pump(WidgetTester tester,
   // The provider loads the saved facility on creation; saved first, so that
   // load and setFacility agree.
   SharedPreferences.setMockInitialValues({'facilityId': 'f1', 'facilityName': name, 'facilityType': 'Agrovet'});
-  final facilities = FacilityProvider(firestore: FakeFirebaseFirestore());
+  final facilities = FacilityProvider(firestore: FakeFirebaseFirestore(clock: testFirestoreClock));
   await facilities.setFacility(id: 'f1', name: name, type: 'Agrovet');
   await pumpAtSize(
     tester,

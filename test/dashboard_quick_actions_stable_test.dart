@@ -6,6 +6,7 @@
 // measure where the quick actions start, at phone, tablet and desktop
 // widths: it must not change.
 import 'dart:async';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -24,7 +25,7 @@ const _quickActions = Key('quickActions');
 
 /// [entries] activity entries, as the feed's query returns them.
 Future<List<LogDoc>> _entries(int entries) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final logs = fs.collection('logs');
   for (var n = 1; n <= entries; n++) {
     await logs.add({

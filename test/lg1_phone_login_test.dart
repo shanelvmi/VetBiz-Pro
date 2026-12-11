@@ -1,6 +1,7 @@
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/config/app_info.dart';
 import 'package:vetbiz_pro/l10n/l10n.dart';
@@ -199,7 +200,7 @@ void main() {
     await tester.pump();
     buttons['several, after the answer'] = _rect(tester, find.byKey(_button));
     for (final n in [0, 1, 3]) {
-      await pumpLogin(tester, n == 0 ? FakeFirebaseFirestore() : await dbWithUpdates(n), width: 390, height: 844, reduceMotion: true);
+      await pumpLogin(tester, n == 0 ? FakeFirebaseFirestore(clock: testFirestoreClock) : await dbWithUpdates(n), width: 390, height: 844, reduceMotion: true);
       expect(find.byType(UpdatesCarousel), findsNothing, reason: '$n');
       buttons['$n'] = _rect(tester, find.byKey(_button));
     }

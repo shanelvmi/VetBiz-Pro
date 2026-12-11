@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vetbiz_pro/screens/subscription/subscription_history_screen.dart';
 import 'package:vetbiz_pro/screens/subscription/subscription_screen.dart';
 import 'package:vetbiz_pro/services/notification_feed.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/fake_firestore.dart' show testFacilityId;
 import 'helpers/notification_harness.dart';
@@ -48,7 +49,7 @@ List<String> leftBars(WidgetTester tester) => [
     ];
 
 Future<NotificationFeedController> _feed(WidgetTester tester) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final at = t0.subtract(const Duration(hours: 1));
   final c = (await tester.runAsync(() async {
     await seed(fs, 'n1', 'lowStock', createdAt: at);

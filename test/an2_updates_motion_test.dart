@@ -3,6 +3,7 @@ import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/config/app_timeouts.dart';
 import 'package:vetbiz_pro/data/collections.dart';
@@ -126,7 +127,7 @@ void main() {
 
   group('the feed', () {
     late FakeFirebaseFirestore db;
-    setUp(() => db = FakeFirebaseFirestore());
+    setUp(() => db = FakeFirebaseFirestore(clock: testFirestoreClock));
 
     Future<void> add(String id, Map<String, dynamic> data) => db.collection(Collections.publicAnnouncements).doc(id).set({
       'title': 'Title $id',

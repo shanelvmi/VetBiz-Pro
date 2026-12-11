@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/l10n/l10n.dart';
@@ -73,7 +74,7 @@ void main() {
   // AN6 (owner): changed from "no Updates area; the form centred alone": the
   // Updates card is always there, with a calm panel when there is nothing.
   testWidgets('no announcements: the calm panel in the Updates card, no old empty state; the form in the right card on a wide window', (tester) async {
-    await pump(tester, FakeFirebaseFirestore());
+    await pump(tester, FakeFirebaseFirestore(clock: testFirestoreClock));
     expect(find.byType(UpdatesSlides), findsNothing);
     expect(find.byKey(UpdatesCarousel.emptyKey), findsOneWidget);
     expect(find.text(_en.updates_label), findsOneWidget);
@@ -87,7 +88,7 @@ void main() {
 
 
   testWidgets('with an update: the Updates label, the shared widget; no Announcements title, icon or chevron', (tester) async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     await add(db, '1', {});
     // UI8: phones show no Updates on the sign-in page (ui8_phone_login_test).
     for (final width in [768.0, 1200.0]) {
@@ -106,21 +107,21 @@ void main() {
 
   // UI8: phones show no Updates; the stacked (narrow) card keeps this order.
   testWidgets('a narrow window: the form first, the Updates below it', (tester) async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     await add(db, '1', {});
     await pump(tester, db, width: 768);
     expect(tester.getRect(find.byType(UpdatesSlides)).top, greaterThan(tester.getRect(find.byType(TextField).last).bottom));
   });
 
   testWidgets('no overflow at 360, 390, 768 and 1200 in Light, Dark and Kiswahili with a very long title and message', (tester) async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     await add(db, 'long', {
       'title': _long('Mafunzo', 12),
       'message': _long('Wafugaji', 90),
       'urgent': true,
       'linkUrl': 'https://a.example',
       'linkLabel': 'Jifunze zaidi sasa',
-      'timestamp': Timestamp.now(),
+      'timestamp': testTimestampNow(),
     });
     await add(db, 'poster', {'kind': 'poster', 'imageUrl': 'https://files.example/p.png', 'urgent': true});
     for (final width in [360.0, 390.0, 768.0, 1200.0]) {

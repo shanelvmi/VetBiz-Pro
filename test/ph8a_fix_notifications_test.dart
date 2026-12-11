@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vetbiz_pro/l10n/l10n.dart';
 import 'package:vetbiz_pro/models/notification_model.dart';
 import 'package:vetbiz_pro/services/notification_feed.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/notification_harness.dart';
 
@@ -31,7 +32,7 @@ Finder _cat(NotificationCategory? c) => _seg(c?.name ?? 'all');
 
 /// One of most categories, some read; the subscription notice too.
 Future<NotificationFeedController> _feed(WidgetTester tester) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final at = t0.subtract(const Duration(hours: 1));
   final c = (await tester.runAsync(() async {
     await seed(fs, 'n1', 'lowStock', createdAt: at);

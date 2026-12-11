@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'helpers/test_clock.dart';
 
 import 'package:vetbiz_pro/l10n/l10n.dart';
 import 'package:vetbiz_pro/screens/login_screen.dart';
@@ -52,7 +53,7 @@ void main() {
     });
 
     testWidgets('$width: an EMPTY answer shows the calm panel, no chips, and nothing moves', (tester) async {
-      await pumpLogin(tester, FakeFirebaseFirestore(), width: width, height: 2400, settle: false, reduceMotion: true);
+      await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: width, height: 2400, settle: false, reduceMotion: true);
       final before = _rects(tester);
       await tester.pump();
       await tester.pump();
@@ -85,7 +86,7 @@ void main() {
     seed.start();
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await UpdatesStore.instance.restore();
-    await pumpLogin(tester, FakeFirebaseFirestore(), settle: false);
+    await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), settle: false);
     expect(find.text('Title kept'), findsOneWidget);
     expect(find.byKey(UpdatesCarousel.skeletonKey), findsNothing);
   });

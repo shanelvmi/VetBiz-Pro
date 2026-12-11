@@ -11,6 +11,7 @@ import 'package:vetbiz_pro/l10n/l10n.dart';
 import 'package:vetbiz_pro/screens/login_screen.dart';
 import 'package:vetbiz_pro/screens/register_screen.dart';
 import 'package:vetbiz_pro/theme/app_colors.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/login_harness.dart';
 import 'helpers/register_harness.dart';
@@ -40,7 +41,7 @@ void main() {
   for (final (where, width, height) in [('phone', 390.0, 844.0), ('wide', 1200.0, 1000.0)]) {
     for (final brightness in Brightness.values) {
       testWidgets('sign-in $where ${brightness.name}: the error box has its message and danger border, no glow', (tester) async {
-        await pumpLogin(tester, FakeFirebaseFirestore(), width: width, height: height, brightness: brightness);
+        await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: width, height: height, brightness: brightness);
         await tester.tap(find.text('Sign in').last);
         await tester.pump(const Duration(milliseconds: 500));
         expect(find.text(_en.login_credentialsTooShort), findsOneWidget);

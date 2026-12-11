@@ -3,6 +3,7 @@
 // written by NotificationStateService on the fake Firestore with a fake
 // clock, in exactly the shape the deployed rule accepts.
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -64,7 +65,7 @@ void main() {
     late FakeFirebaseFirestore fs;
     late FakeClock clock;
     setUp(() {
-      fs = FakeFirebaseFirestore();
+      fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       clock = FakeClock();
     });
 

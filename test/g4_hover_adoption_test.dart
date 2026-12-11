@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -56,13 +57,13 @@ void main() {
       find.ancestor(of: find.text(text), matching: find.byType(HoverLink)).evaluate().isNotEmpty;
 
   testWidgets('Login: Forgot password and Register are HoverLinks', (tester) async {
-    await pump(tester, LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore()));
+    await pump(tester, LoginScreen(authService: _NoAuth(), firestore: FakeFirebaseFirestore(clock: testFirestoreClock)));
     expect(isHoverLink(tester, _en.login_forgotPassword), isTrue);
     expect(isHoverLink(tester, _en.login_register), isTrue);
   });
 
   testWidgets('Register: the terms line names are HoverLinks', (tester) async {
-    await pump(tester, RegisterScreen(firestore: FakeFirebaseFirestore()));
+    await pump(tester, RegisterScreen(firestore: FakeFirebaseFirestore(clock: testFirestoreClock)));
     final links = find.descendant(of: find.byType(HoverLink), matching: find.byType(Text));
     final labels = tester.widgetList<Text>(links).map((t) => t.data).toSet();
     expect(labels, containsAll([_en.common_termsOfService, _en.common_privacyPolicy]));

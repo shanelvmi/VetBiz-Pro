@@ -18,6 +18,7 @@ import 'package:vetbiz_pro/theme/app_dimens.dart';
 import 'package:vetbiz_pro/theme/app_palette.dart';
 import 'package:vetbiz_pro/theme/color_math.dart';
 import 'package:vetbiz_pro/theme/polish_metrics.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/login_harness.dart';
 import 'helpers/phone_list_harness.dart';
@@ -217,7 +218,7 @@ void main() {
   // so it is the flat primary too (in Dark the one visible phone change).
   for (final brightness in Brightness.values) {
     testWidgets('phone ${brightness.name}: sign-in flat, the button primary with onPrimary ink', (tester) async {
-      await pumpLogin(tester, FakeFirebaseFirestore(), width: 390, height: 844, brightness: brightness);
+      await pumpLogin(tester, FakeFirebaseFirestore(clock: testFirestoreClock), width: 390, height: 844, brightness: brightness);
       await _pause(tester);
       final screen = find.byType(LoginScreen);
       final c = _colors(tester, screen);

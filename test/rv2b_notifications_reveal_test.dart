@@ -17,6 +17,7 @@ import 'package:vetbiz_pro/theme/app_motion.dart';
 import 'package:vetbiz_pro/theme/app_palette.dart';
 import 'package:vetbiz_pro/theme/app_theme.dart';
 import 'package:vetbiz_pro/widgets/reveal/reveal.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/notification_harness.dart';
 import 'helpers/phone_list_harness.dart' show ph5PhoneSizes;
@@ -70,13 +71,13 @@ Future<void> _pump(WidgetTester tester, NotificationFeedController feed,
 }
 
 _LateFeed _late(WidgetTester tester) {
-  final feed = _LateFeed(FakeFirebaseFirestore());
+  final feed = _LateFeed(FakeFirebaseFirestore(clock: testFirestoreClock));
   addTearDown(feed.dispose);
   return feed;
 }
 
 Future<NotificationFeedController> _held(WidgetTester tester) async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final c = (await tester.runAsync(() async {
     await seed(fs, 'n1', 'lowStock', createdAt: t0);
     await seed(fs, 'n2', 'paymentReceived', createdAt: t0.subtract(const Duration(minutes: 1)), readAt: t0);

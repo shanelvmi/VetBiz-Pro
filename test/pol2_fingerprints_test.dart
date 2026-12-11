@@ -20,6 +20,7 @@ import 'package:vetbiz_pro/screens/dashboard/phone_home.dart';
 import 'package:vetbiz_pro/screens/subscription/subscription_screen.dart';
 import 'package:vetbiz_pro/theme/app_palette.dart';
 import 'package:vetbiz_pro/theme/app_theme.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/phone_list_harness.dart';
 import 'helpers/tree_fingerprint.dart';
@@ -59,7 +60,7 @@ Future<void> pumpTodayCard(WidgetTester tester, Size size, {Brightness brightnes
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final facilities = FacilityProvider(firestore: FakeFirebaseFirestore());
+  final facilities = FacilityProvider(firestore: FakeFirebaseFirestore(clock: testFirestoreClock));
   await facilities.setFacility(id: 'f1', name: 'Mwanzo Agrovet', type: 'Agrovet');
   await tester.pumpWidget(MultiProvider(
     providers: [

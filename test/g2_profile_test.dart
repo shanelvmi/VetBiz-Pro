@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
@@ -70,7 +71,7 @@ void main() {
 
     setUp(() async {
       store = _FakeStore();
-      db = FakeFirebaseFirestore();
+      db = FakeFirebaseFirestore(clock: testFirestoreClock);
       await db.collection('users').doc('u1').set({'fullName': 'Shanel Hassan', 'avatarUrl': 'old'});
       service = ProfilePhotoService(store: store, firestore: db);
     });

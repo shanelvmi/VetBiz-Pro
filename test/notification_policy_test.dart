@@ -194,7 +194,7 @@ void main() {
 
     group('SubscriptionProvider.attentionStage', () {
       Future<SubscriptionNoticeStage> stageFor(Map<String, Object?> facility) async {
-        final fs = FakeFirebaseFirestore();
+        final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
         await fs.collection('facilities').doc('F1').set(facility);
         final sub = SubscriptionProvider(firestore: fs)..listenToFacility('F1');
         await Future<void>.delayed(Duration.zero);

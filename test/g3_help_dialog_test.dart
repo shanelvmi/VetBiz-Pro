@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -34,14 +35,14 @@ void main() {
   }
 
   testWidgets('every contact row that is set, in the dashboard order', (tester) async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     await db.collection(Collections.appConfig).doc(SupportContactFields.docId).set(helpDialogContact);
     await openFrom(tester, db);
     expect(helpDialogTexts(tester), helpDialogExpectedRows);
   });
 
   testWidgets('an empty document shows only the title, the sentence and Close', (tester) async {
-    await openFrom(tester, FakeFirebaseFirestore());
+    await openFrom(tester, FakeFirebaseFirestore(clock: testFirestoreClock));
     final l10n = lookupAppLocalizations(const Locale('en'));
     expect(helpDialogTexts(tester), [l10n.dashboard_contactSupport, l10n.dashboard_supportIntro('VetBiz Pro'), l10n.common_close]);
   });

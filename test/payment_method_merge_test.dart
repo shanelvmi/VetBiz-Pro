@@ -58,7 +58,7 @@ void main() {
         fs.collection(Collections.facilities).doc(facilityId).collection(Collections.payments);
 
     setUp(() async {
-      fs = FakeFirebaseFirestore();
+      fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       final earlier = Timestamp.fromDate(testNow.subtract(const Duration(seconds: 5)));
       await payments().doc('p1').set({'source': 'sale', 'amount': 1000, 'paymentMethod': tigo, 'timestamp': earlier});
       await payments().doc('p2').set({'source': 'sale', 'amount': 2500, 'paymentMethod': mixx, 'timestamp': earlier});

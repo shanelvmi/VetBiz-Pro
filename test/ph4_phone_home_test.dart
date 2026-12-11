@@ -9,6 +9,7 @@ import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/l10n/l10n.dart';
 import 'package:vetbiz_pro/screens/dashboard/phone_home.dart';
 import 'package:vetbiz_pro/services/dashboard_summary_service.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/phone_home_harness.dart';
 import 'helpers/screen_size_matrix.dart';
@@ -41,7 +42,7 @@ void main() {
         .getDashboardTotals(facilityId: 'f1', start: start, end: ph4Now);
 
     Future<FakeFirebaseFirestore> seeded() async {
-      final db = FakeFirebaseFirestore();
+      final db = FakeFirebaseFirestore(clock: testFirestoreClock);
       final f = db.collection(Collections.facilities).doc('f1');
       String key(DateTime d) =>
           '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

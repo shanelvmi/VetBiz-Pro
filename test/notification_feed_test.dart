@@ -9,6 +9,7 @@ import 'package:vetbiz_pro/data/subscription_notice_stage.dart';
 import 'package:vetbiz_pro/models/notification_model.dart';
 import 'package:vetbiz_pro/models/notification_state.dart';
 import 'package:vetbiz_pro/services/notification_feed.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/notification_harness.dart';
 
@@ -26,7 +27,7 @@ NotificationItem item(NotificationFeedController c, String id) => c.items.firstW
 void main() {
   bellTests();
   test('per person: A removing or reading changes nothing in B\'s list', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final clock = Clock();
     await seed(fs, 'n1', 'lowStock');
     await seed(fs, 'n2', 'paymentReceived', createdAt: t0.subtract(const Duration(hours: 1)));
@@ -46,7 +47,7 @@ void main() {
   });
 
   test('Mark all as read is per person', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final clock = Clock();
     await seed(fs, 'n1', 'lowStock');
     await seed(fs, 'n2', 'newClient');
@@ -59,7 +60,7 @@ void main() {
   });
 
   test('lifetimes hide items through the policy (injected clock)', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final clock = Clock();
     await seed(fs, 'read', 'lowStock');
     await seed(fs, 'unread', 'serviceRecorded');
@@ -87,14 +88,14 @@ void main() {
   });
 
   test('an assistant does not see an admins-only notice', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'pending', 'assistantPending', audience: 'admins');
     final c = await feed(fs, 'S', Clock(), admin: false);
     expect(c.items, isEmpty);
   });
 
   test('escalation by stage: a new stage is unread again, a new day count is not', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final clock = Clock();
     final subs = Subs()..facts = expiring;
     // The daily function's stored copy: replaced by the live row.
@@ -126,7 +127,7 @@ void main() {
   });
 
   test('a read from an earlier subscription cycle does not count', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final clock = Clock();
     final subs = Subs()..facts = expiring;
     final c = await feed(fs, 'A', clock, subs: subs);
@@ -139,7 +140,7 @@ void main() {
   });
 
   test('Remove read ones: only my read routine and dismissible items; Undo restores exactly', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final clock = Clock();
     final subs = Subs()..facts = expiring;
     await seed(fs, 'r1', 'lowStock');
@@ -162,7 +163,7 @@ void main() {
   });
 
   test('remove skips persistent items', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'p1', 'assistantPending');
     await seed(fs, 'rej', 'subscription_rejected');
     final c = await feed(fs, 'A', Clock());
@@ -172,7 +173,7 @@ void main() {
   });
 
   test('a rejection stays until a newer claim is sent', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'rej', 'subscription_rejected');
     final c = await feed(fs, 'A', Clock());
     expect(idsOf(c), ['rej']);
@@ -183,7 +184,7 @@ void main() {
   });
 
   test('Load older: the window, then 100 at a time, until none are left', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     for (var i = 1; i <= 7; i++) {
       await seed(fs, 'n$i', 'lowStock', createdAt: t0.subtract(Duration(minutes: i)));
     }
@@ -199,7 +200,7 @@ void main() {
   });
 
   test('a dismissed promotion is dismissed for me only', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'promo', 'promotion', title: 'October Offer', expiresAt: t0.add(const Duration(days: 5)));
     final a = await feed(fs, 'A', Clock());
     final b = await feed(fs, 'B', Clock());
@@ -221,7 +222,7 @@ void main() {
 // accent for me.
 void bellTests() {
   test('the bell\'s red dot follows my read state; the trial is not red', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     final subs = Subs()..facts = const SubscriptionFacts(trialInfo: (title: 'Free Trial', message: '20 days left'));
     await seed(fs, 'n1', 'lowStock');
     final a = await feed(fs, 'A', Clock(), subs: subs);
@@ -234,7 +235,7 @@ void bellTests() {
   });
 
   test('a dismissed promotion no longer lights the accent for me', () async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await seed(fs, 'promo', 'promotion', title: 'October Offer', expiresAt: t0.add(const Duration(days: 5)));
     final a = await feed(fs, 'A', Clock());
     final b = await feed(fs, 'B', Clock());

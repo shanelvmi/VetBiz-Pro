@@ -12,6 +12,7 @@ import 'package:vetbiz_pro/config/money.dart';
 import 'package:vetbiz_pro/data/collections.dart';
 import 'package:vetbiz_pro/screens/subscription/subscription_history_screen.dart';
 import 'package:vetbiz_pro/screens/subscription/subscription_screen.dart';
+import 'helpers/test_clock.dart';
 
 import 'helpers/fake_firestore.dart';
 import 'helpers/ph8a_saved.dart';
@@ -127,7 +128,7 @@ void main() {
 
   // PAGE1b: a saved claim whose auto-id starts with 's' is still read.
   testWidgets('savedClaims leaves out only the seeded claims, whatever the new id', (tester) async {
-    final fs = FakeFirebaseFirestore();
+    final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
     await tester.runAsync(() async {
       await seedSubscription(fs, pending: true);
       final claims = facilityCollection(fs, Collections.paymentSubmissions);

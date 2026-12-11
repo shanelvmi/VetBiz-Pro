@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:fake_cloud_firestore/fake_cloud_firestore.dart';
@@ -42,7 +43,7 @@ void main() {
   });
 
   Future<FakeFirebaseFirestore> dbWith(Map<String, dynamic>? contact) async {
-    final db = FakeFirebaseFirestore();
+    final db = FakeFirebaseFirestore(clock: testFirestoreClock);
     if (contact != null) await db.collection(Collections.appConfig).doc(SupportContactFields.docId).set(contact);
     return db;
   }

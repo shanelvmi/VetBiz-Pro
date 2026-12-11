@@ -37,7 +37,7 @@ Map<String, dynamic> _claim(String status, Map<String, dynamic> who) => {
 /// A claim made since SUBS-1, an older one with only the email, and a record
 /// of the platform team's own.
 Future<FakeFirebaseFirestore> _seedHistory() async {
-  final fs = FakeFirebaseFirestore();
+  final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
   final claims = fs.collection('facilities').doc('F1').collection('payment_submissions');
   await claims.doc('new').set(_claim('approved',
       {'submittedBy': 'neema@example.com', 'submittedById': 'u1', 'submittedByName': 'Neema Mushi'}));
@@ -107,7 +107,7 @@ void main() {
 
   group('Operator: Subscription requests', () {
     Future<FakeFirebaseFirestore> seedRequests() async {
-      final fs = FakeFirebaseFirestore();
+      final fs = FakeFirebaseFirestore(clock: testFirestoreClock);
       final claims = fs.collection('facilities').doc('F1').collection('payment_submissions');
       await claims.doc('waiting').set(_claim('pending',
           {'submittedBy': 'neema@example.com', 'submittedById': 'u1', 'submittedByName': 'Neema Mushi'}));

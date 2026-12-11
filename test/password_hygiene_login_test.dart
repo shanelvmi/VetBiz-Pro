@@ -9,6 +9,7 @@ import 'package:vetbiz_pro/screens/login_screen.dart';
 import 'package:vetbiz_pro/services/auth_service.dart';
 import 'package:vetbiz_pro/theme/app_palette.dart';
 import 'package:vetbiz_pro/theme/app_theme.dart';
+import 'helpers/test_clock.dart';
 
 // P1b: password hygiene on the sign-in screen. The owner found that after a
 // failed sign-in the password stayed in the field, readable if the eye had
@@ -59,7 +60,7 @@ void main() {
       theme: AppTheme.build(AppColorTheme.pasture, Brightness.light),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: LoginScreen(authService: auth, firestore: FakeFirebaseFirestore()),
+      home: LoginScreen(authService: auth, firestore: FakeFirebaseFirestore(clock: testFirestoreClock)),
     ));
     await tester.pump();
     return auth;

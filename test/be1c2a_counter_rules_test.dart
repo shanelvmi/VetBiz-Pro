@@ -5,6 +5,7 @@
 //   - (ClientProvider's figures: be1c2a_client_counts_test.dart.)
 import 'dart:convert';
 import 'dart:io';
+import 'helpers/test_clock.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,10 +40,10 @@ void main() {
     expect(ProductCounts.fromCounter(null), isNull);
     expect(ProductCounts.fromCounter({'total': 4}), isNull);
     expect(ClientCounts.fromCounter({'total': 4, 'types': {'Vet': 4}}), isNull);
-    final built = ClientCounts.fromCounter({'total': 4, 'types': {'Vet': 3, 'Farmer': 0}, 'rebuiltAt': Timestamp.now()})!;
+    final built = ClientCounts.fromCounter({'total': 4, 'types': {'Vet': 3, 'Farmer': 0}, 'rebuiltAt': testTimestampNow()})!;
     expect(built.total, 4);
     expect(built.types, {'Vet': 3}, reason: 'a type counted down to 0 is not shown');
-    expect(ProductCounts.fromCounter({'total': -1, 'rebuiltAt': Timestamp.now()})!.total, 0, reason: 'never negative');
+    expect(ProductCounts.fromCounter({'total': -1, 'rebuiltAt': testTimestampNow()})!.total, 0, reason: 'never negative');
   });
 
   test('the most active type and its share, as the Clients card showed it', () {
